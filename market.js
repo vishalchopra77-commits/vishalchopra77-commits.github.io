@@ -1052,17 +1052,28 @@
       const authors = new Set([...window.marketDemo.sampleReviews,...window.marketDemo.brokerReviews,...window.marketDemo.inspectorReviews].map(review=>review.author || review.initial));
       for (const name of authors) identityRows.push([name,'Sample reviewer','—']);
       const samples = identityRows.filter(([name,type])=>`${name} ${type}`.toLowerCase().includes(search.toLowerCase()));
-      const memberPage = index => adminHref(view,'&q='+encodeURIComponent(search)+'&p='+index);
-      content = section('User accounts',`<form class="admin-search" action="/admin/"><input type="hidden" name="view" value="members"><label>Search by name or email<input type="search" name="q" value="${esc(search)}" maxlength="120"></label><button class="btn">Search</button></form>` +
-        (members ? adminTable(['User','Role','Email status','Account','Joined','Last signed in','Access'],members.slice(0,25).map(member=>[
-          `<strong>${esc(member.display_name || member.email || 'Account')}</strong><br><small>${esc(member.display_name ? member.email : '')}</small>`,esc(member.role),
-          member.verified ? 'Verified' : 'Unverified',member.suspended ? '<span class="admin-pill">Suspended</span>' : 'Active',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
-          [member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Manage reviewer access</a>` : '',
+      const memberPage = index => adminHref(view,'&tab=accounts&q='+encodeURIComponent(search)+'&p='+index);
+      const userTab = query.get('tab') === 'samples' ? 'samples' : 'accounts';
+      const initials = member => esc(String(member.display_name || member.email || '?').trim().slice(0,1).toUpperCase());
+      const rolePill = role => `<span class="admin-pill" data-role="${esc(String(role).toLowerCase().replaceAll(' ','-'))}">${esc(role)}</span>`;
+      const accountRows = (members || []).slice(0,25);
+      const tabNav = `<nav class="admin-period admin-tabs" aria-label="User lists"><a href="${adminHref(view,'&tab=accounts&q='+encodeURIComponent(search))}"${userTab==='accounts'?' aria-current="page"':''}>Accounts</a>
+        <a href="${adminHref(view,'&tab=samples&q='+encodeURIComponent(search))}"${userTab==='samples'?' aria-current="page"':''}>Storefront test identities <span class="admin-count">${samples.length}</span></a></nav>`;
+      const strip = members ? `<div class="admin-stat-strip">${[['Accounts on this page',accountRows.length],['Active',accountRows.filter(member=>!member.suspended).length],
+        ['Suspended',accountRows.filter(member=>member.suspended).length],['Unverified email',accountRows.filter(member=>!member.verified).length]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>` : '';
+      const searchForm = `<form class="admin-search workspace-filter admin-filter-compact" action="/admin/"><input type="hidden" name="view" value="members"><input type="hidden" name="tab" value="${userTab}">
+        <label>Search by name or email<input type="search" name="q" value="${esc(search)}" maxlength="120"></label><span></span><button class="btn">Search</button>${search ? `<a href="${adminHref(view,'&tab='+userTab)}">Clear</a>` : '<span></span>'}</form>`;
+      const accounts = members ? section('User accounts',`<p class="admin-result-count">Showing ${accountRows.length} account${accountRows.length===1?'':'s'}${pageNumber ? ' · page '+(pageNumber+1) : ''}</p>` + adminTable(['User','Role','Email','Account','Joined','Last signed in','Actions'],accountRows.map(member=>[
+          `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${initials(member)}</span><span><strong>${esc(member.display_name || member.email || 'Account')}</strong><small class="admin-sub">${esc(member.display_name ? member.email : '')}</small></span></span>`,rolePill(member.role),
+          `<span class="admin-pill" data-listing-status="${member.verified?'published':'pending'}">${member.verified ? 'Verified' : 'Unverified'}</span>`,
+          member.suspended ? '<span class="admin-pill" data-listing-status="changes_requested">Suspended</span>' : '<span class="admin-pill" data-listing-status="published">Active</span>',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
+          [member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Reviewer access</a>` : '',
             member.role !== 'Super admin' ? `<button type="button" class="text-btn" data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}">${member.suspended?'Reactivate':'Suspend'}</button>` : ''].filter(Boolean).join(' ') || '—'
-        ]),'No matching accounts.') : reportUnavailable) +
-        `<nav class="admin-period" aria-label="User result pages">${pageNumber ? `<a href="${memberPage(pageNumber-1)}">Previous</a>` : ''}${members?.length > 25 ? `<a href="${memberPage(pageNumber+1)}">Next</a>` : ''}</nav>`) + section(`Storefront test identities · ${samples.length}`,
-          '<p>These names come from sample listings, directory profiles, and reviews. They do not have sign-in accounts.</p>' +
-          adminTable(['Name','Role on the storefront','Record'],samples.map(([name,type,link])=>[esc(name),esc(type),link]),'No test identities match this search.'));
+        ]),'No matching accounts.') +
+        `<nav class="admin-period" aria-label="User result pages">${pageNumber ? `<a href="${memberPage(pageNumber-1)}">Previous</a>` : ''}${members.length > 25 ? `<a href="${memberPage(pageNumber+1)}">Next</a>` : ''}</nav>`) : section('User accounts',reportUnavailable);
+      content = searchForm + tabNav + (userTab==='accounts' ? strip + accounts : section('Storefront test identities',
+          '<p class="admin-notice">These names come from sample listings, directory profiles and reviews. They do not have sign-in accounts.</p>' +
+          adminTable(['Name','Role on the storefront','Record'],samples.map(([name,type,link])=>[esc(name),esc(type),link]),'No test identities match this search.')));
     } else if (view === 'demo') {
       const {data,error,legacy} = await catalogueRecords();
       if (data) window.marketDemo.apply(data);

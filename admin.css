@@ -325,3 +325,9 @@ body[data-market-page="admin"] .market-auth-card h2 { font-size:clamp(1.35rem,3v
 .admin-pill-featured { background:#fff0d1; color:var(--deep); }
 td .admin-chips span, .workspace-record-card .admin-chips span { white-space:nowrap; }
 .admin-main td:last-child a { white-space:nowrap; margin-right:8px; }
+
+/* Users polish */
+.admin-avatar { display:grid; place-items:center; flex:none; width:34px; height:34px; border-radius:50%; background:var(--deep); color:#fff; font-weight:800; }
+.admin-pill[data-role="super-admin"] { background:var(--amber); color:var(--deep); }
+.admin-pill[data-role="listing-reviewer"] { background:#dbe8f5; color:#1d4666; }
+.admin-record-name > .admin-avatar { display:grid; }
