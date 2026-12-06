@@ -909,14 +909,20 @@
       }
     } else if (view === 'listings') {
       const typeFilter = modes.includes(query.get('type')) ? query.get('type') : '';
-      const reviewOnly = query.get('queue') === 'review';
+      const sizeFilter = ['10 ft','20 ft','40 ft'].includes(query.get('size')) ? query.get('size') : '';
+      const conditionFilter = ['New','Used'].includes(query.get('condition')) ? query.get('condition') : '';
+      const sizeText = value => value ? (/ft/i.test(String(value)) ? String(value) : value + ' ft') : '';
       const search = (query.get('q') || '').trim().slice(0,120);
       const sellerSearch = (query.get('seller') || '').trim().slice(0,120);
+      const pageSize = 25;
+      const pageNumber = Math.min(400,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
       const matchingOwners = sellerSearch ? await unwrap(api.from('profiles').select('id,display_name')
         .ilike('display_name','%'+sellerSearch+'%')) : null;
-      let request = api.from('market_listings').select('id,title,mode,status,demo,city,state,price,photo_path,owner_id,description,pickup')
-        .in('status',reviewOnly ? ['pending'] : !superadmin ? ['pending','published'] : ['pending','published','draft','changes_requested','archived']).order('created_at',{ascending:false}).limit(100);
+      let request = api.from('market_listings').select('id,title,mode,status,demo,city,state,price,photo_path,owner_id,description,pickup,size,condition,hire_term,starts_at,closes_at,created_at')
+        .in('status',!superadmin ? ['pending','published'] : ['pending','published','draft','changes_requested','archived']).order('created_at',{ascending:false}).limit(200);
       if (typeFilter) request = request.eq('mode',typeFilter);
+      if (sizeFilter) request = request.eq('size',sizeFilter);
+      if (conditionFilter) request = request.eq('condition',conditionFilter);
       if (search) request = request.ilike('title','%'+search+'%');
       if (matchingOwners?.length) request = request.in('owner_id',matchingOwners.map(row=>row.id));
       const [rows, demoResult] = await Promise.all([
@@ -927,44 +933,78 @@
       const owners = matchingOwners || (ownerIds.length ? await unwrap(api.from('profiles').select('id,display_name').in('id',ownerIds)) : []);
       const ownerNames = new Map(owners.map(row=>[row.id,row.display_name]));
       if (demoResult?.data) window.marketDemo.apply(demoResult.data);
-      const publicDemos = superadmin && demoResult?.data ? window.marketDemo.all('listings').filter(row=>(!typeFilter || row.mode===typeFilter) && row.title.toLowerCase().includes(search.toLowerCase()) && (row.sellerName || '').toLowerCase().includes(sellerSearch.toLowerCase())) : [];
-      const publishedRows = rows.filter(row=>row.status==='published').map(row=>[
-        `<span class="admin-record-name">${row.photo_path ? adminPhoto(row) : ''}<a href="${listingUrl(row.id)}">${esc(row.title)}</a></span>`,esc(ownerNames.get(row.owner_id) || (row.demo ? 'Sample seller' : 'Seller profile unavailable')),esc(row.mode),esc(row.city + ', ' + row.state),money.format(row.price),
-        'Published',
-        row.demo ? `<a href="${adminHref('settings')}">Demo data settings</a>` : `<button type="button" class="text-btn" data-archive="${row.id}">Archive</button>${superadmin ? ` <a href="${recordEditHref('/admin/','listings',row.id)}">Edit page</a>` : ''}`
-      ]);
-      const unpublishedRows = rows.filter(row=>['draft','changes_requested','archived'].includes(row.status)).map(row=>[
-        `<span class="admin-record-name">${adminPhoto(row)}${esc(row.title)}</span>`,esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable'),
-        esc(row.mode),esc(row.city+', '+row.state),money.format(row.price),esc(titleCase(row.status)),
-        row.status==='archived'?`<a href="${listingUrl(row.id)}">Preview</a>`:
-        row.owner_id===user.id?`<a href="/submit-listing/?id=${row.id}">Continue listing</a>`:`<a href="${recordEditHref('/admin/','listings',row.id)}">Edit listing</a>`
-      ]);
-      const demoRows = publicDemos.map(row=>[
-        `<span class="admin-record-name">${adminPhoto(row,'listings')}${row.hidden ? esc(row.title) : `<a href="${demoListingUrl(row)}">${esc(row.title)}</a>`}</span>`,
-        esc(row.sellerName || 'Sample seller'),esc(row.mode),esc(row.city + ', ' + row.state),money.format(row.price),
-        `<span class="admin-pill">${row.hidden ? 'Hidden' : 'Published'}</span>`,
+      const samples = superadmin && demoResult?.data ? window.marketDemo.all('listings').filter(row=>
+        (!typeFilter || row.mode===typeFilter) && (!sizeFilter || sizeText(row.size)===sizeFilter) && (!conditionFilter || row.condition===conditionFilter) &&
+        row.title.toLowerCase().includes(search.toLowerCase()) && (row.sellerName || '').toLowerCase().includes(sellerSearch.toLowerCase())) : [];
+      const groups = {
+        review: rows.filter(row=>row.status==='pending'),
+        published: rows.filter(row=>row.status==='published'),
+        drafts: rows.filter(row=>['draft','changes_requested'].includes(row.status)),
+        archived: rows.filter(row=>row.status==='archived')
+      };
+      const tabDefs = [['review','Awaiting review',groups.review.length],['published','Published',groups.published.length],
+        ...(superadmin ? [['drafts','Drafts and changes',groups.drafts.length],['archived','Archived',groups.archived.length],['samples','Sample listings',samples.length]] : [])];
+      const requested = query.get('queue') === 'review' ? 'review' : query.get('tab');
+      const tab = tabDefs.some(([key])=>key===requested) ? requested : groups.review.length ? 'review' : 'published';
+      const filterParams = () => (typeFilter?'&type='+encodeURIComponent(typeFilter):'')+(sizeFilter?'&size='+encodeURIComponent(sizeFilter):'')+(conditionFilter?'&condition='+encodeURIComponent(conditionFilter):'')+
+        (search?'&q='+encodeURIComponent(search):'')+(sellerSearch?'&seller='+encodeURIComponent(sellerSearch):'');
+      const tabHref = key => adminHref('listings','&tab='+key+filterParams()+'&layout='+adminLayout);
+      const priceLabel = row => money.format(row.price) + (row.mode==='Hire' ? ' per week' : row.mode==='Auction' ? ' opening bid' : '');
+      const specs = row => [sizeText(row.size),row.condition].filter(Boolean).join(' · ') + (row.mode==='Auction' && row.closes_at ? ` · closes ${date(row.closes_at)}` : '');
+      const thumb = row => row.photo_path ? adminPhoto(row) : '<span class="admin-thumb admin-thumb-empty" aria-hidden="true"></span>';
+      const sellerName = row => esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable');
+      const statusPill = row => `<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>`;
+      const rowActions = row => {
+        const links = [];
+        if (row.status==='published') links.push(`<a href="${listingUrl(row.id)}">View ↗</a>`);
+        if (row.status==='archived') links.push(`<a href="${listingUrl(row.id)}">Preview</a>`);
+        if (superadmin) links.push(row.owner_id===user.id && ['draft','changes_requested'].includes(row.status)
+          ? `<a href="/submit-listing/?id=${row.id}">Continue listing</a>` : `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page</a>`);
+        if (row.status==='published') links.push(`<button type="button" class="text-btn" data-archive="${row.id}">Archive</button>`);
+        if (row.status==='pending') links.push(`<a href="${tabHref('review')}">Review</a>`);
+        return links.join(' ');
+      };
+      const columns = ['Listing','Seller','Type','Location','Price','Status','Created','Actions'];
+      const toRow = row => [
+        `<span class="admin-record-name">${thumb(row)}<span><strong>${row.status==='published' ? `<a href="${listingUrl(row.id)}">${esc(row.title)}</a>` : esc(row.title)}</strong><small class="admin-sub">${esc(specs(row))}</small></span></span>`,
+        sellerName(row),esc(row.mode),esc(row.city+', '+row.state),priceLabel(row),statusPill(row),esc(new Intl.DateTimeFormat('en-AU',{dateStyle:'medium'}).format(new Date(row.created_at))),rowActions(row)
+      ];
+      const sampleRow = row => [
+        `<span class="admin-record-name">${adminPhoto(row,'listings')}<span><strong>${row.hidden ? esc(row.title) : `<a href="${demoListingUrl(row)}">${esc(row.title)}</a>`}</strong><small class="admin-sub">${esc(specs(row))}</small></span></span>`,
+        esc(row.sellerName || 'Sample seller'),esc(row.mode),esc(row.city+', '+row.state),priceLabel(row),
+        `<span class="admin-pill">${row.hidden ? 'Hidden' : 'Published'} · Sample</span>`,'—',
         `<a href="${recordEditHref('/admin/','demo',row.id,'listings')}">Edit listing</a>`
-      ]);
-      const columns = ['Listing','Seller','Type','Location','Price','Status','Actions'];
-      const scope = reviewOnly ? '&queue=review' : typeFilter ? '&type='+encodeURIComponent(typeFilter) : '';
-      const searchForm = `<form class="admin-search workspace-filter" action="/admin/">
-        <input type="hidden" name="view" value="listings"><input type="hidden" name="layout" value="${adminLayout}">
-        ${reviewOnly ? '<input type="hidden" name="queue" value="review">' : typeFilter ? `<input type="hidden" name="type" value="${esc(typeFilter)}">` : ''}
-        <label>Search listings<input type="search" name="q" value="${esc(search)}" placeholder="Listing title" maxlength="120"></label>
-        <label>Seller name<input type="search" name="seller" value="${esc(sellerSearch)}" placeholder="Person or business name" maxlength="120"></label>
-        <button class="btn">Search</button>${search || sellerSearch ? `<a href="${adminHref('listings',scope)}">Clear</a>`:''}</form>`;
-      content = searchForm + (reviewOnly ? '' : layoutSwitch() + section(typeFilter ? `Published listings · ${typeFilter}` : 'Published listings',adminRecords(columns,[
-        ...publishedRows,...demoRows.filter((_,index)=>!publicDemos[index].hidden)
-      ],search || sellerSearch ? 'No published listings match your search.' : 'No published listings.')) +
-        (demoResult?.error ? '<p class="admin-notice">Storefront test listings could not be loaded.</p>' : '') +
-        (publicDemos.some(row=>row.hidden) ? section('Hidden listings',adminRecords(columns,demoRows.filter((_,index)=>publicDemos[index].hidden),'')) : '') +
-        (unpublishedRows.length?section('Drafts, requested changes and archived listings',adminRecords(columns,unpublishedRows,'')):'')) +
-        section('Awaiting review',rows.filter(row=>row.status==='pending').map(row=>`
-          <details class="admin-review"><summary><span class="admin-record-name">${row.photo_path ? adminPhoto(row) : ''}<strong>${esc(row.title)}</strong></span> <span>${esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable')} · ${esc(row.mode)} · ${esc(row.city)}, ${esc(row.state)} · ${money.format(row.price)}</span></summary>
-          <p><a href="${listingUrl(row.id)}">Open listing details ↗</a></p>
-          ${superadmin && !row.demo ? `<p><a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a></p>` : ''}
+      ];
+      const reviewCards = list => `<div class="admin-review-grid">${list.map(row=>`<article class="admin-review-card">
+          <div class="admin-review-head">${thumb(row)}<div class="admin-review-title"><h3>${esc(row.title)}</h3>
+          <p class="admin-review-price">${priceLabel(row)}</p>
+          <p class="admin-chips"><span>${esc(row.mode)}</span>${specs(row) ? specs(row).split(' · ').map(part=>`<span>${esc(part)}</span>`).join('') : ''}<span>${esc(row.city+', '+row.state)}</span></p></div></div>
+          <p class="admin-sub">By ${sellerName(row)} · Submitted ${esc(date(row.created_at))}</p>
+          ${row.description ? `<p class="admin-review-desc">${esc(row.description.length>220 ? row.description.slice(0,220)+'…' : row.description)}</p>` : ''}
+          <p class="admin-review-links"><a href="${listingUrl(row.id)}" target="_blank" rel="noopener">Open full listing ↗</a>${superadmin && !row.demo ? `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a>` : ''}</p>
           <form data-review="${row.id}"><label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
-          <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form></details>`).join('') || '<p class="admin-empty">No listings are waiting for approval.</p>');
+          <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form>
+        </article>`).join('')}</div>`;
+      const chosen = tab==='samples' ? samples : groups[tab === 'drafts' ? 'drafts' : tab];
+      const pageRows = chosen.slice(pageNumber*pageSize,(pageNumber+1)*pageSize);
+      const pageLink = index => adminHref('listings','&tab='+tab+filterParams()+'&layout='+adminLayout+'&p='+index);
+      const pager = chosen.length > pageSize ? `<nav class="admin-period" aria-label="Listing pages">${pageNumber ? `<a href="${pageLink(pageNumber-1)}">Previous</a>` : ''}
+        <span class="admin-sub">Page ${pageNumber+1} of ${Math.ceil(chosen.length/pageSize)}</span>${(pageNumber+1)*pageSize < chosen.length ? `<a href="${pageLink(pageNumber+1)}">Next</a>` : ''}</nav>` : '';
+      const select = (name,label,values,current) => `<label>${label}<select name="${name}"><option value="">All</option>${values.map(value=>`<option${value===current?' selected':''}>${esc(value)}</option>`).join('')}</select></label>`;
+      const searchForm = `<form class="admin-search workspace-filter" action="/admin/">
+        <input type="hidden" name="view" value="listings"><input type="hidden" name="layout" value="${adminLayout}"><input type="hidden" name="tab" value="${tab}">
+        <label>Search listings<input type="search" name="q" value="${esc(search)}" placeholder="Listing title" maxlength="120"></label>
+        <label>Seller name<input type="search" name="seller" value="${esc(sellerSearch)}" placeholder="Person or business" maxlength="120"></label>
+        ${select('type','Type',modes,typeFilter)}${select('size','Size',['10 ft','20 ft','40 ft'],sizeFilter)}${select('condition','Condition',['New','Used'],conditionFilter)}
+        <button class="btn">Filter</button>${filterParams() ? `<a href="${adminHref('listings','&tab='+tab+'&layout='+adminLayout)}">Clear</a>` : ''}</form>`;
+      const tabNav = `<nav class="admin-period admin-tabs" aria-label="Listing queues">${tabDefs.map(([key,label,count])=>`<a href="${tabHref(key)}"${key===tab?' aria-current="page"':''}>${label} <span class="admin-count">${count}</span></a>`).join('')}</nav>`;
+      const emptyText = {review:'Nothing is waiting for review.',published:'No published listings match.',drafts:'No drafts or requested changes.',archived:'No archived listings.',samples:'No sample listings.'}[tab];
+      const tableTitle = {review:'Awaiting review',published:'Published listings',drafts:'Drafts and requested changes',archived:'Archived listings',samples:'Sample listings (not real sellers)'}[tab];
+      content = searchForm + tabNav + (tab==='review'
+        ? section(tableTitle,(reviewCards(pageRows) || `<p class="admin-empty">${emptyText}</p>`)+pager)
+        : layoutSwitch() + section(tableTitle,`<p class="admin-result-count">${chosen.length} listing${chosen.length===1?'':'s'}</p>`+adminRecords(columns,pageRows.map(tab==='samples'?sampleRow:toRow),emptyText)+pager)) +
+        (demoResult?.error ? '<p class="admin-notice">Sample listings could not be loaded.</p>' : '') +
+        (rows.length>=200 ? '<p class="admin-notice">Showing the latest 200 listings. Use the filters to narrow the list.</p>' : '');
     } else if (view === 'enquiries') {
       content = superadmin ? await adminInboxPanel() : await enquiriesPanel();
     } else if (view === 'directory' || view === 'reports') {

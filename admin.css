@@ -276,3 +276,41 @@ body[data-market-page="admin"] .market-auth-card h2 { font-size:clamp(1.35rem,3v
 
 .editor-cover-tag { display:block; margin-bottom:6px; color:#075777; }
 [data-market-page="submit"] .record-editor { margin-inline:auto; }
+
+/* Listings: queue tabs, sub-lines, review cards */
+.admin-tabs a { display:inline-flex; gap:6px; align-items:center; }
+.admin-count { display:inline-block; min-width:22px; padding:1px 7px; border-radius:100px; background:#e4eff6; color:var(--deep); font-size:.78rem; font-weight:800; text-align:center; }
+.admin-tabs a[aria-current] .admin-count { background:var(--amber); color:var(--deep); }
+.admin-sub { display:block; color:var(--text); font-size:.82rem; font-weight:500; }
+.admin-record-name > span { display:block; }
+.admin-thumb-empty { background:#e4eaee; border:1px dashed #b9c6cf; }
+.admin-result-count { margin:0 0 8px; color:var(--text); font-size:.9rem; }
+.admin-review-card { padding:16px 0; border-bottom:1px solid var(--line); }
+.admin-review-card:last-child { border-bottom:0; }
+.admin-review-head { display:flex; gap:14px; align-items:flex-start; }
+.admin-review-head .admin-thumb { width:96px; height:68px; }
+.admin-review-head h3 { margin:0 0 2px; font-size:1.05rem; }
+.admin-review-head p { margin:2px 0; }
+.admin-review-desc { margin:10px 0; color:var(--text); }
+
+/* Listings polish: single-row filter bar, review card grid */
+.admin-search.workspace-filter { display:grid; grid-template-columns:minmax(180px,1.3fr) minmax(160px,1fr) repeat(3,minmax(110px,.6fr)) auto auto; gap:10px; align-items:end; padding:14px 16px; }
+.admin-search.workspace-filter label { flex:none; min-width:0; margin:0; font-size:.82rem; font-weight:700; }
+.admin-search.workspace-filter input, .admin-search.workspace-filter select { width:100%; margin-top:4px; }
+@media (max-width:1100px) { .admin-search.workspace-filter { grid-template-columns:repeat(3,1fr); } }
+@media (max-width:640px) { .admin-search.workspace-filter { grid-template-columns:1fr 1fr; } }
+.admin-tabs { gap:4px; border-bottom:1px solid var(--line); margin:4px 0 14px; padding-bottom:0; }
+.admin-tabs a { border-radius:8px 8px 0 0; background:transparent; padding:9px 14px; color:var(--text); }
+.admin-tabs a[aria-current] { background:var(--deep); color:#fff; }
+.admin-review-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr)); gap:16px; }
+.admin-review-card { display:flex; flex-direction:column; gap:8px; padding:16px; border:1px solid var(--line); border-radius:10px; background:#fff; box-shadow:0 2px 5px #10233309; }
+.admin-review-card:last-child { border-bottom:1px solid var(--line); }
+.admin-review-head .admin-thumb { width:120px; height:86px; border-radius:8px; }
+.admin-review-title { flex:1; min-width:0; }
+.admin-review-price { font-size:1.15rem; font-weight:800; color:var(--deep); margin:2px 0 6px; }
+.admin-chips { display:flex; flex-wrap:wrap; gap:6px; margin:0; }
+.admin-chips span { padding:2px 8px; border-radius:100px; background:#e4eff6; color:#22475e; font-size:.78rem; font-weight:700; }
+.admin-review-links { display:flex; gap:14px; margin:0; }
+.admin-review-card form { margin-top:auto; padding:12px; background:#f1f5f8; border-radius:8px; }
+.admin-review-card textarea { width:100%; }
+.admin-review-card .market-actions { margin-top:8px; }
