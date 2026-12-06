@@ -1,0 +1,18 @@
+.inspection-photo { background: #dbe6ec url("/assets/auction-details.webp") 0 0 / 200% 200% no-repeat; }
+.inspection-photo-1 { background-position: 100% 0; }
+.inspection-photo-2 { background-position: 0 100%; }
+.inspection-photo-3 { background-position: 100% 100%; }
+.inspection-up { display: inline-grid; place-items: center; min-width: 2rem; min-height: 2rem; border-radius: .35rem; background: var(--accent, #ffc454); color: var(--deep); font-weight: 800; }
+#inspection-profile .profile-heading-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+#inspection-profile .profile-heading-row h2 { scroll-margin-top: 1rem; }
+.inspection-request-wrap { max-width: 54rem; }
+.inspection-request-wrap form, .inspection-review, .inspection-review-card { border: 1px solid var(--line); border-radius: .75rem; padding: clamp(.9rem, 3vw, 1.5rem); }
+.inspection-review, .inspection-review-card { margin-top: 1rem; }
+.inspection-review-filter { max-width: 16rem; }
+.inspection-review-card p { margin: .3rem 0; }
+.inspection-job { display: grid; gap: 1rem; }
+.inspection-job .btn, .inspection-step { justify-self: start; }
+.inspection-step { margin-top: .85rem; }
+#direct-quote-form [hidden], #direct-quote-form[hidden], .inspection-review[hidden] { display: none; }
+#direct-quote-form .direct-fields > label { min-width: 0; }
+.inspection-review .profile-specs dd { overflow-wrap: anywhere; white-space: pre-wrap; }

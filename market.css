@@ -1,0 +1,62 @@
+.market-panel { border:1px solid var(--line); background:white; border-radius:12px; padding:clamp(1rem,3vw,1.75rem); margin-bottom:1rem; }
+.market-panel p,.market-panel h3 { margin:.45rem 0; }
+.market-panel form { display:grid; gap:.85rem; }
+.market-panel form label { min-width:0; }
+.market-panel textarea,.market-panel input,.market-panel select { width:100%; }
+.market-panel .btn { justify-self:start; }
+.market-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.85rem; }
+.market-actions { display:flex; flex-wrap:wrap; gap:.55rem; align-items:center; margin:.65rem 0; }
+.market-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:1rem; }
+.market-list .market-panel { margin:0; }
+.market-photo { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:8px; }
+.market-status-error { color:#8e241f; }
+#market-status:not(:empty) { margin-bottom:1rem; padding:.6rem .8rem; background:var(--paper); border-radius:7px; }
+.market-panel [hidden] { display:none; }
+.market-note { white-space:pre-wrap; overflow-wrap:anywhere; }
+.market-review-list { margin-top:1rem; }
+.market-review-list li { margin:.3rem 0; }
+.market-enquiry-list { list-style:none; padding:0; }
+.market-enquiry-list li { padding:.65rem 0; border-bottom:1px solid var(--line); }
+@media(max-width:540px) { .market-fields { grid-template-columns:1fr; } }
+
+.market-auth-tabs {
+  display: flex;
+  width: fit-content;
+  gap: 4px;
+  margin-block: 12px 16px;
+  padding: 4px;
+  border-radius: 8px;
+  background: #e8f3fa;
+}
+.market-auth-tabs > a {
+  padding: 8px 16px;
+  border-radius: 6px;
+  color: var(--deep);
+  font-weight: 650;
+}
+.market-auth-tabs > [aria-current="page"] {
+  color: #fff;
+  background: var(--deep);
+}
+
+.market-auth-card {
+  max-width: 34rem;
+  margin-inline: auto;
+}
+.market-auth-card .market-panel {
+  padding: clamp(1.25rem, 4vw, 2.25rem);
+}
+.market-auth-card form .btn {
+  width: 100%;
+}
+.market-auth-card .market-auth-hint {
+  margin-block: 0;
+  font-size: .875rem;
+}
+
+.public-listing-gallery { margin:16px 0; }
+.public-listing-gallery figcaption { margin:6px 0; color:var(--muted,#4a5d6d); }
+.public-listing-thumbs { display:flex; flex-wrap:wrap; gap:8px; }
+.public-listing-thumbs button { width:86px; height:60px; padding:3px; }
+.public-listing-thumbs button[aria-pressed="true"] { outline:2px solid #ffbe4c; }
+.public-listing-thumbs img { width:100%; height:100%; object-fit:cover; border-radius:4px; }

@@ -1,0 +1,1490 @@
+(() => {
+  const root = document.querySelector('#market-content');
+  const status = document.querySelector('#market-status');
+  const page = document.body.dataset.marketPage;
+  const config = window.marketConfig;
+  const query = new URLSearchParams(location.search);
+  const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const listingId = uuidPattern.test(query.get('id') || '') ? query.get('id') : null;
+  const modes = ['Buy Now','Hire','Auction'];
+  const channels = ['Contact Us','Container Transport','Container Inspection','Customs Brokers'];
+  const states = ['WA','NSW','VIC','QLD','SA','TAS','NT','ACT'];
+  const quoteGroups = {'Container Transport':'carriers','Container Inspection':'inspectors','Customs Brokers':'brokers'};
+  const quoteLabels = {containerSize:'Container size',quantity:'Quantity',origin:'From',destination:'To',requiredBy:'Needed by',notes:'Notes'};
+  const types = ['General purpose','High cube','Side opening','Refrigerated','Double door','Dangerous goods storage','Flat rack','Open top','ISO tank','Other'];
+  const money = new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'});
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+  const options = values => values.map(value => `<option>${esc(value)}</option>`).join('');
+  const section = (title,body) => `<section class="market-panel"><h2>${title}</h2>${body}</section>`;
+  const listingUrl = id => '/market/listing/?id=' + encodeURIComponent(id);
+  const date = value => new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
+  const formData = form => Object.fromEntries(new FormData(form));
+  const setStatus = (message, error = false) => {
+    status.textContent = message;
+    status.classList.toggle('market-status-error', error);
+  };
+
+  if (!config?.supabaseUrl || !config.publishableKey || !window.supabase) {
+    root.innerHTML = section('Marketplace setup in progress','<p>Live accounts and listings will open after the database is connected.</p><a class="outline" href="/sea-containers/">Browse the site preview</a>');
+    root.removeAttribute('aria-busy');
+    return;
+  }
+
+  const api = window.supabase.createClient(config.supabaseUrl,config.publishableKey,{auth:{flowType:'pkce'}});
+  let user, role, profile, draftId = listingId;
+  let crmSync = null;
+  async function unwrap(operation) {
+    const {data,error} = await operation;
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  function signedInPanel() {
+    const adminLink = role === 'superadmin' || role === 'reviewer' ? '<a class="outline" href="/admin/">Admin</a>' : '';
+    return `<div class="market-actions"><a class="outline" href="/account/">My Account</a><a class="outline" href="/submit-listing/">Submit Listing</a>${adminLink}<button type="button" class="outline" data-sign-out>Sign Out</button></div>`;
+  }
+
+  const mode = query.get('mode');
+  const signup = mode === 'signup' && page !== 'admin';
+  const resetRequested = page === 'account' && mode === 'reset';
+  const forgotPassword = mode === 'forgot' || resetRequested;
+  const isStaff = () => ['superadmin', 'reviewer'].includes(role);
+  const accountUrl = mode => location.pathname + '?' + new URLSearchParams({...Object.fromEntries(query), mode});
+  const verificationUrl = new URL('/account/',location.origin).href;
+  const recoveryUrl = new URL('/account/?mode=reset',location.origin).href;
+
+  function signIn() {
+    const title = signup ? 'Create your account' : forgotPassword ? 'Reset your password' : page === 'admin' ? 'Sign in to Marketplace Admin' : 'Sign in';
+    const names = signup ? `<div class="market-fields">
+      <label>First name<input name="firstName" autocomplete="given-name" maxlength="60" required></label>
+      <label>Last name<input name="lastName" autocomplete="family-name" maxlength="60" required></label>
+    </div>` : '';
+    const password = forgotPassword ? '' : `<label>Password<input type="password" name="password"
+      autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8"' : ''} required></label>`;
+    const buttonLabel = signup ? 'Create Account' : forgotPassword ? 'Send Reset Link' : 'Sign In';
+    const tabs = page === 'admin' ? '' : `<nav class="market-auth-tabs" aria-label="Account options">
+      <a href="${esc(accountUrl('signin'))}"${!signup && !forgotPassword ? ' aria-current="page"' : ''}>Sign In</a>
+      <a href="${esc(accountUrl('signup'))}"${signup ? ' aria-current="page"' : ''}>Sign Up</a>
+    </nav>`;
+    return `<div class="market-auth-card">${section(title,`${tabs}
+      <form id="market-login">${names}
+        <label>Email address<input type="email" name="email" autocomplete="email" required></label>
+        ${password}${signup ? '<p class="market-auth-hint">Use at least 8 characters.</p>' : ''}
+        <button class="btn">${buttonLabel}</button>
+      </form>
+      ${!signup && !forgotPassword ? `<p><a href="${esc(accountUrl('forgot'))}">Forgot password?</a></p>` : forgotPassword ? `<p><a href="${esc(accountUrl('signin'))}">Back to sign in</a></p>` : ''}
+    `)}</div>`;
+  }
+
+  function updatePasswordForm() {
+    return `<div class="market-auth-card">${section('Choose a new password', `
+      <form id="market-reset">
+        <label>New password<input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+        <p class="market-auth-hint">Use at least 8 characters.</p>
+        <button class="btn">Update Password</button>
+      </form>`)}</div>`;
+  }
+
+  async function finishSignIn() {
+    role = await unwrap(api.rpc('market_role'));
+    if (isStaff()) location.replace('/admin/');
+    else location.replace(location.pathname + (listingId ? '?id=' + encodeURIComponent(listingId) : ''));
+  }
+
+  function syncContact() {
+    if (crmSync || !config.syncContactEnabled) return;
+    crmSync = api.functions.invoke('sync-contact').then(({error}) => {
+      if (error) setStatus('Your account is saved. CRM sync could not be confirmed.', true);
+    }).finally(() => { crmSync = null; });
+  }
+
+  function bind(selector, event, handler) {
+    const element = root.querySelector(selector);
+    if (!element) return;
+    element.addEventListener(event, async e => {
+      e.preventDefault();
+      const buttons = element.matches('form') ? [...element.querySelectorAll('button')] : element.matches('button') ? [element] : [];
+      buttons.forEach(button => { button.disabled = true; });
+      setStatus('');
+      try { await handler(element,e); }
+      catch (error) {
+        setStatus(error.message || 'Something went wrong.', true);
+        status.scrollIntoView({block:'nearest'});
+      }
+      finally { buttons.forEach(button => { button.disabled = false; }); }
+    });
+  }
+
+  function profilePanel() {
+    return section('Your seller profile', `<form id="market-profile">
+      <div class="market-fields">
+      <label>Display name or business name<input name="display_name" maxlength="120" value="${esc(profile?.display_name || user.user_metadata?.name)}" required></label>
+      <label>Seller type<select name="seller_type">${options(['Private Seller','Business Seller'])}</select></label>
+      <label>Mobile number <small>Optional</small><input type="tel" name="mobile" autocomplete="tel" placeholder="+61412345678" value="${esc(profile?.mobile)}"></label>
+      <label>Suburb or city <small>Optional</small><input name="city" maxlength="100" value="${esc(profile?.city)}"></label>
+      <label>State or territory <small>Optional</small><select name="state"><option value="">Select</option>${options(states)}</select></label>
+      <label>Postcode <small>Optional</small><input name="postcode" maxlength="16" value="${esc(profile?.postcode)}"></label>
+      </div><label><input type="checkbox" name="show_mobile" ${profile?.show_mobile ? 'checked' : ''}> Show my mobile number to visitors on my published listings</label>
+      <button class="btn">Save Profile</button></form>`);
+  }
+
+  const statusPill = value => `<span class="admin-pill">${esc(titleCase(value || 'new'))}</span>`;
+  function quoteDetails(details) {
+    const entries = Object.entries(details || {}).filter(([key,value]) => quoteLabels[key] && value);
+    return entries.length ? `<dl class="profile-specs">${entries.map(([key,value])=>`<div><dt>${quoteLabels[key]}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : '';
+  }
+
+  async function enquiriesPanel() {
+    const selectedChannel = query.get('channel');
+    const columns = 'id,listing_id,author_id,seller_id,recipient_user_id,recipient_kind,channel,body,details,status,share_contact,created_at';
+    const legacyColumns = 'id,listing_id,author_id,seller_id,channel,body,created_at';
+    const build = fields => {
+      let request = api.from('market_enquiries').select(fields).order('created_at',{ascending:false}).limit(50);
+      if (channels.includes(selectedChannel)) request = request.eq('channel',selectedChannel);
+      return request;
+    };
+    // Falls back to the original columns if enquiry routing migration 012 has not been applied yet.
+    let found = await build(columns);
+    const routed = !found.error;
+    if (!routed) found = await build(legacyColumns);
+    const messages = await unwrap(found);
+    const replies = messages.length ? await unwrap(api.from('market_enquiry_replies').select('enquiry_id,author_id,body,created_at')
+      .in('enquiry_id',messages.map(row=>row.id)).order('created_at',{ascending:true}).limit(200)) : [];
+    const shared = new Map();
+    await Promise.all(messages.filter(row=>routed && row.share_contact && row.recipient_user_id===user.id).map(async row=>{
+      const {data} = await api.rpc('enquiry_sender_contact',{p_enquiry:row.id});
+      if (data?.length) shared.set(row.id,data[0]);
+    }));
+    return section(channels.includes(selectedChannel) ? selectedChannel + ' enquiries' : 'Enquiries', messages.length ? `<ul class="market-enquiry-list">${messages.map(row => {
+      const thread = replies.filter(reply=>reply.enquiry_id===row.id);
+      const isRecipient = routed && row.recipient_user_id === user.id;
+      const canReply = user.id === row.author_id || user.id === row.seller_id || isRecipient || (!row.seller_id && !row.recipient_user_id && role === 'superadmin');
+      const contact = shared.get(row.id);
+      return `<li><details><summary><strong>${esc(row.channel)}</strong> · ${esc(date(row.created_at))}${routed ? ' · ' + statusPill(row.status) : ''}</summary>
+      ${row.listing_id ? `<a href="${listingUrl(row.listing_id)}">View listing</a>` : ''}
+      ${routed ? quoteDetails(row.details) : ''}
+      <p class="market-note"><strong>${row.author_id===user.id ? 'You' : 'Enquiry'}</strong><br>${esc(row.body)}</p>
+      ${contact ? `<p class="market-note"><strong>Contact details shared with you</strong><br>${esc(contact.name)}${contact.mobile ? ' · ' + esc(contact.mobile) : ''} · ${esc(contact.email)}</p>`
+        : isRecipient && row.recipient_kind==='provider' ? '<p class="market-note">The sender kept their contact details private. Reply here to respond.</p>' : ''}
+      ${thread.map(reply=>`<p class="market-note"><strong>${reply.author_id===user.id ? 'You' : 'Reply'}</strong> · ${esc(date(reply.created_at))}<br>${esc(reply.body)}</p>`).join('')}
+      ${isRecipient ? `<div class="market-actions">${row.status==='new' ? `<button type="button" class="outline" data-enquiry-status="${row.id}" data-status="read">Mark as read</button>` : ''}${row.status!=='closed' ? `<button type="button" class="outline" data-enquiry-status="${row.id}" data-status="closed">Close request</button>` : ''}</div>` : ''}
+      ${canReply ? `<form data-reply="${row.id}"><label>Reply<textarea name="body" minlength="2" maxlength="3000" rows="2" required></textarea></label><button class="outline">Send Reply</button></form>` : ''}
+      </details></li>`;
+    }).join('')}</ul>` : '<p>No enquiries yet.</p>');
+  }
+
+  // Super admin inbox: Contact Us messages, signed-in contact enquiries and directory requests waiting for triage.
+  async function adminInboxPanel() {
+    const filters = [['','All'],['new','New'],['read','Read'],['replied','Replied'],['closed','Closed']];
+    const statusFilter = filters.some(([value])=>value && value===query.get('status')) ? query.get('status') : null;
+    const channelFilter = channels.includes(query.get('channel')) ? query.get('channel') : '';
+    const pageNumber = Math.min(10000,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
+    const [inbox,summary,catalogue] = await Promise.all([
+      api.rpc('admin_inbox',{p_status:statusFilter,p_page:pageNumber}),
+      api.rpc('admin_notification_summary'),
+      catalogueRecords()
+    ]);
+    if (inbox.error) {
+      return '<p class="admin-notice">The admin inbox needs enquiry routing migration 012. Showing the basic enquiry list instead.</p>' + await enquiriesPanel();
+    }
+    if (catalogue.data) window.marketDemo.apply(catalogue.data);
+    const rows = inbox.data.slice(0,25).filter(row=>!channelFilter || (channelFilter==='Contact Us' ? row.source==='contact' || row.label==='Contact Us' : row.label===channelFilter));
+    const nav = `<nav class="admin-period" aria-label="Filter inbox by status">${filters.map(([value,label])=>`<a href="${adminHref('enquiries',(value?'&status='+value:'')+(channelFilter?'&channel='+encodeURIComponent(channelFilter):''))}"${(value||null)===statusFilter?' aria-current="page"':''}>${label}</a>`).join('')}</nav>`;
+    const delivery = {queued:'Waiting to send',pending:'Waiting to send',sending:'Sending',retry:'Will retry',sent:'Sent',dead:'Failed',suppressed:'Address blocked'};
+    const table = adminTable(['Received','Type','Route','Status','Delivery','Preview','Action'],rows.map(row=>[
+      esc(date(row.created_at)), esc(row.label), esc(titleCase(row.route)), statusPill(row.status),
+      row.delivery ? esc(delivery[row.delivery] || row.delivery) : 'Not queued', esc(row.preview),
+      `<button type="button" class="outline" data-open-inbox="${esc(row.source)}" data-id="${esc(row.id)}">Open</button>`
+    ]),'No messages match this filter.');
+    const paging = `<p class="admin-result-count">${pageNumber>0?`<a href="${adminHref('enquiries','&p='+(pageNumber-1)+(statusFilter?'&status='+statusFilter:''))}">Newer</a> · `:''}Page ${pageNumber+1}${inbox.data.length>25?` · <a href="${adminHref('enquiries','&p='+(pageNumber+1)+(statusFilter?'&status='+statusFilter:''))}">Older</a>`:''}</p>`;
+    let deliveryPanel = '';
+    if (summary.data) {
+      const counts = summary.data.counts || {};
+      deliveryPanel = section('Notification delivery',
+        metricCards([
+          ['Waiting or retrying',(counts.pending||0)+(counts.retry||0)+(counts.sending||0),adminHref('enquiries'),'Queued emails'],
+          ['Failed',counts.dead||0,adminHref('enquiries'),'Need attention'],
+          ['Unanswered over 1 day',summary.data.unanswered_over_1_day,adminHref('enquiries','&status=new'),'Admin and triage requests']
+        ]) + (summary.data.dead.length ? adminTable(['Notification','Type','Attempts','Last error','Action'],summary.data.dead.map(item=>[
+          esc(String(item.id)),esc(titleCase(item.kind)),esc(String(item.attempts)),esc(item.last_error || ''),
+          `<button type="button" class="outline" data-retry-notification="${esc(String(item.id))}">Retry</button>`
+        ]),'') : '<p class="admin-empty">No failed notifications.</p>'));
+    }
+    return nav + section('Inbox',table + paging) + '<div id="inbox-detail" role="region" aria-live="polite" aria-label="Selected message"></div>' + deliveryPanel;
+  }
+
+  async function showInboxItem(source,id) {
+    const holder = root.querySelector('#inbox-detail');
+    if (source === 'contact') {
+      const message = await unwrap(api.rpc('admin_open_contact_message',{p_id:id}));
+      holder.innerHTML = section('Contact message',`<dl class="profile-specs">
+        <div><dt>From</dt><dd>${esc(message.name)}</dd></div>
+        <div><dt>Email</dt><dd><a href="mailto:${esc(message.email)}">${esc(message.email)}</a></dd></div>
+        <div><dt>Topic</dt><dd>${esc(message.topic)}</dd></div>
+        ${message.reference ? `<div><dt>Reference</dt><dd>${esc(message.reference)}</dd></div>` : ''}
+        <div><dt>Received</dt><dd>${esc(date(message.created_at))}</dd></div></dl>
+        <p class="market-note">${esc(message.message)}</p>
+        <p class="market-note">Reply to the sender by email. Opening a message marks it as read.</p>`);
+    } else {
+      const item = await unwrap(api.rpc('admin_open_enquiry',{p_id:id}));
+      const thread = await unwrap(api.from('market_enquiry_replies').select('author_id,body,created_at').eq('enquiry_id',id).order('created_at',{ascending:true}).limit(100));
+      const group = item.provider_group || quoteGroups[item.channel];
+      const providers = group ? window.marketDemo.all(group).filter(record=>record.live && !record.hidden) : [];
+      holder.innerHTML = section(esc(item.channel),`<dl class="profile-specs">
+        <div><dt>From</dt><dd>${esc(item.author_name || item.author_email)} (${esc(item.author_email)})</dd></div>
+        <div><dt>Received</dt><dd>${esc(date(item.created_at))}</dd></div>
+        <div><dt>Route</dt><dd>${esc(titleCase(item.recipient_kind))}</dd></div>
+        ${item.provider_id ? `<div><dt>Chosen provider</dt><dd>${esc(item.provider_id)}</dd></div>` : ''}
+        <div><dt>Contact sharing</dt><dd>${item.share_contact ? 'Sender agreed to share contact details with the provider' : 'Not shared'}</dd></div></dl>
+        ${quoteDetails(item.details)}
+        <p class="market-note">${esc(item.body)}</p>
+        ${thread.map(reply=>`<p class="market-note"><strong>${reply.author_id===user.id ? 'You' : 'Reply'}</strong> · ${esc(date(reply.created_at))}<br>${esc(reply.body)}</p>`).join('')}
+        ${item.recipient_kind==='admin_triage' && providers.length ? `<form id="inbox-route"><label>Route this request to a provider<select name="provider" required><option value="">Choose a live provider</option>${providers.map(record=>`<option value="${esc(record.id)}">${esc(record.name)}</option>`).join('')}</select></label><button class="btn">Route Request</button></form>`
+          : item.recipient_kind==='admin_triage' ? '<p class="admin-notice">No live, published provider is available to route this request to.</p>' : ''}
+        <form data-inbox-reply="${esc(id)}"><label>Reply to the sender<textarea name="body" minlength="2" maxlength="3000" rows="2" required></textarea></label><button class="outline">Send Reply</button></form>`);
+      bind(`[data-inbox-reply="${id}"]`,'submit',async form=>{
+        await unwrap(api.rpc('reply_to_market_enquiry',{p_id:id,p_body:form.elements.body.value}));
+        await showInboxItem(source,id);
+        setStatus('Reply sent.');
+      });
+      bind('#inbox-route','submit',async form=>{
+        await unwrap(api.rpc('route_enquiry',{p_enquiry:id,p_group:group,p_provider_id:form.elements.provider.value}));
+        await start();
+        setStatus('Request routed to the provider.');
+      });
+    }
+    holder.scrollIntoView({block:'nearest'});
+  }
+
+  async function flagsPanel() {
+    const {data,error} = await api.rpc('get_feature_flags');
+    if (error) return section('Enquiry routing switches','<p class="admin-notice">Enquiry routing migration 012 has not been applied to this database.</p>');
+    const info = {
+      contact_us:'Accept Contact Us messages from the website and queue email for the info mailbox.',
+      listing_notifications:'Queue email notifications for listing enquiries, replies and directory quotes.',
+      directory_quotes:'Accept directory quote requests and route them to providers or admin triage.',
+      require_verified_email:'Block enquiries and quotes from accounts whose email is not confirmed. Turn on only after Confirm email is enabled in Supabase Authentication.'
+    };
+    return section('Enquiry routing switches','<p>All switches start off. No email is sent until a delivery worker and an email provider are configured.</p>' +
+      adminTable(['Switch','What it does','State','Action'],Object.keys(info).map(name=>[
+        esc(titleCase(name)),esc(info[name]),data[name] ? 'On' : 'Off',
+        `<button type="button" class="outline" data-flag="${name}" data-enabled="${data[name] ? 'false' : 'true'}">${data[name] ? 'Turn off' : 'Turn on'}</button>`
+      ]),''));
+  }
+
+  function auditNote(note) {
+    if (!note || note === '{}') return '—';
+    try {
+      const value = JSON.parse(note);
+      const text = Object.values(value).filter(item=>item!==null && item!=='').join(' · ');
+      return text || '—';
+    } catch { return note; }
+  }
+
+  async function settingsPanel() {
+    const deletion = await api.rpc('my_deletion_request');
+    const state = deletion.error ? null : deletion.data;
+    const unavailable = deletion.error ? '<p class="admin-notice">Data export and account deletion need the latest database update.</p>' : '';
+    return section('Sign-in and password',`<p>Signed in as <strong>${esc(user.email)}</strong>.</p>
+      <form id="market-password-change"><label>New password<input type="password" name="password" minlength="10" autocomplete="new-password" required></label>
+      <label>Confirm new password<input type="password" name="confirm" minlength="10" autocomplete="new-password" required></label>
+      <button class="btn">Change password</button></form>
+      <div class="market-actions"><button class="outline" type="button" data-sign-out-everywhere>Sign out of all devices</button></div>`) +
+      section('Your data',`${unavailable}<p>Download a copy of your profile, listings and messages as a file.</p>
+        <div class="market-actions"><button class="outline" type="button" id="market-export"${deletion.error?' disabled':''}>Download my data</button></div>`) +
+      section('Delete my account',state==='open'
+        ? '<p>Your deletion request is with our team. We will confirm by email once it is handled.</p>'
+        : `<p>Ask us to close your account and remove your personal data. Listings and messages may be kept where the law requires. Our team reviews every request.</p>
+          <form id="market-delete-request"><label>Reason <small>Optional</small><textarea name="reason" maxlength="1000" rows="3"></textarea></label>
+          <button class="outline"${deletion.error?' disabled':''}>Request account deletion</button></form>`);
+  }
+
+  async function accountPage() {
+    const sections = {overview:'Overview',listings:'My Listings',enquiries:'Enquiries',directory:'My Directory Profiles',profile:'Seller Profile',settings:'Account Settings'};
+    const view = Object.hasOwn(sections,query.get('view')) ? query.get('view') : 'overview';
+    const href = key => '/account/?view='+key;
+    let content;
+
+    if (view === 'profile') {
+      content = profilePanel();
+    } else if (view === 'enquiries') {
+      content = await enquiriesPanel();
+    } else if (view === 'settings') {
+      content = await settingsPanel();
+    } else if (view === 'directory') {
+      const [owned, catalogue] = await Promise.all([unwrap(api.rpc('my_directory_profiles')),catalogueRecords()]);
+      if (catalogue.data) window.marketDemo.apply(catalogue.data);
+      const profiles = owned.map(({group_name,record_id})=>[group_name,window.marketDemo.all(group_name).find(record=>record.id===record_id)]).filter(([,record])=>record);
+      if (query.has('new')) {
+        content = directoryCreation(query.get('group'),true);
+      } else if (query.has('edit')) {
+        const selected = profiles.find(([group,record])=>group===query.get('group') && record.id===query.get('edit'));
+        content = selected ? catalogueEditor(selected[1],selected[0],true) : section('Profile unavailable','<p>This profile is not assigned to your account.</p>');
+      } else {
+        content = section('Directory profiles',adminTable(['Provider','Location','Status','Actions'],profiles.map(([group,record])=>[
+          `<span class="admin-record-name">${adminPhoto(record,group)}${esc(record.name)}</span>`,esc(record.town+', '+record.state),
+          record.hidden?'Hidden or awaiting review':'Published',
+          `<a href="${recordEditHref('/account/','directory',record.id,group)}">Edit profile</a>`
+        ]),'No directory profiles are assigned to your account.'));
+      }
+    } else {
+      const listings = () => api.from('market_listings').select('id,title,mode,status,created_at,size,kind,condition,price,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
+        .eq('owner_id',user.id).eq('demo',false).order('created_at',{ascending:false});
+      const statusFilter = ['draft','pending','changes_requested','published','archived'].includes(query.get('status')) ? query.get('status') : '';
+      let request = listings();
+      const editing = view === 'listings' && query.has('edit');
+      if (editing) {
+        const id = query.get('edit');
+        request = uuidPattern.test(id) ? request.eq('id',id) : null;
+      } else if (view === 'listings' && statusFilter) request = request.eq('status',statusFilter);
+      const rows = request ? await unwrap(request) : [];
+      const table = records => adminTable(['Listing','Type','Status','Created','Action'],records.map(row=>[
+        `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>`,
+        esc(date(row.created_at)),['draft','changes_requested'].includes(row.status)
+          ? `<a href="/submit-listing/?id=${row.id}">Edit listing</a>` + (row.status==='changes_requested' ? ` <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>` : '')
+          : row.status==='published' ? `<a href="${listingUrl(row.id)}">View listing ↗</a> <a href="${recordEditHref('/account/','listings',row.id)}">Edit page</a> <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
+          : row.status==='pending' ? `<button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
+          : row.status==='archived' ? `<button type="button" class="text-btn" data-relist="${row.id}">Relist as draft</button>` : '—'
+      ]),'No listings to show.');
+      if (editing) {
+        content = rows.length ? await listingContentForm(rows[0],true) : section('Listing unavailable','<p>This listing is not available in your account.</p>');
+      } else if (view === 'listings') {
+        const entries = [['','All statuses'],['draft','Draft'],['pending','Awaiting review'],['changes_requested','Changes requested'],['published','Published'],['archived','Archived']];
+        content = `<nav class="admin-period" aria-label="Filter listings by status">${entries.map(([value,label])=>`<a href="${href(view)}${value?'&status='+value:''}"${value===statusFilter?' aria-current="page"':''}>${label}</a>`).join('')}</nav>` +
+          section('Listing records',table(rows));
+      } else {
+        const counted = await api.rpc('my_enquiry_counts');
+        const counts = counted.error ? null : counted.data;
+        const enquiries = counts ? null : await api.from('market_enquiries').select('id',{count:'exact',head:true});
+        content = metricCards([
+          ['My listings',rows.length,href('listings'),'All your listings'],
+          ['Awaiting review',rows.filter(row=>row.status==='pending').length,href('listings')+'&status=pending','Submitted for approval'],
+          ['Published',rows.filter(row=>row.status==='published').length,href('listings')+'&status=published','Visible on the marketplace'],
+          counts ? ['Unread enquiries',counts.unread,href('enquiries'),counts.received+' received · '+counts.sent+' sent']
+                 : ['Enquiries',enquiries.count,href('enquiries'),'Your marketplace conversations']
+        ]) + section('Recent listings',table(rows.slice(0,5))) +
+          (!profile ? section('Seller profile','<p>Add your seller details before submitting your first listing.</p><div class="market-actions"><a class="outline" href="/account/?view=profile">Set up seller profile</a></div>') : '');
+      }
+    }
+    return workspaceShell({area:'Member area',roleLabel:'Member',base:'/account/',view,sections,href,content,
+      heading:query.has('new')?'New Directory Profile':query.has('edit') ? (view==='directory'?'Edit Directory Profile':'Edit Listing') : sections[view],
+      action:query.has('edit')||query.has('new')?'':view==='directory'?'<a class="btn" href="/account/?view=directory&new=1">Add Directory Profile</a>':'<a class="btn" href="/submit-listing/">Submit Listing</a>'});
+  }
+
+  async function submitPage() {
+    if (!profile) return signedInPanel() + '<p>Complete your seller profile first.</p>' + profilePanel();
+    let record = modes.includes(query.get('type')) ? {mode:query.get('type')} : {};
+    if (listingId) {
+      record = await unwrap(api.from('market_listings').select('*').eq('id',listingId).eq('owner_id',user.id).single());
+      if (!['draft','changes_requested'].includes(record.status)) return signedInPanel() + section('Listing under review','<p>You can track its status in My Account.</p>');
+    }
+    const activity = listingId ? await unwrap(api.rpc('listing_activity',{p_id:listingId})) : [];
+    return (activity.find(row=>row.note)?.note ? section('Reviewer note',`<p>${esc(activity.find(row=>row.note).note)}</p>`) : '') +
+      await listingContentForm(record,!isStaff(),true);
+  }
+
+  function configureListingFields(form) {
+    const auction = form.elements.mode.value === 'Auction';
+    const hire = form.elements.mode.value === 'Hire';
+    root.querySelector('#market-auction-fields').hidden = !auction;
+    root.querySelector('#market-hire-term').hidden = !hire;
+    form.elements.starts_at.required = auction;
+    form.elements.closes_at.required = auction;
+    form.elements.hire_term.required = hire;
+    root.querySelector('#market-price-label').textContent = auction ? 'Opening bid (AUD)' : hire ? 'Weekly rate (AUD)' : 'Price (AUD)';
+  }
+
+  async function uploadListingPhoto(photo, folder = 'listings') {
+    const extension = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[photo.type];
+    if (!extension || photo.size > 8388608) throw new Error('Use a JPEG, PNG or WebP photo no larger than 8 MB.');
+    const path = `${user.id}/${folder}/${crypto.randomUUID()}.${extension}`;
+    await unwrap(api.storage.from('listing-photos').upload(path,photo,{contentType:photo.type}));
+    return path;
+  }
+
+  async function saveListing(form,event,saveGallery,creating) {
+    const data = formData(form);
+    const wantsReview = event.submitter?.value === 'submit';
+    if (creating && wantsReview && !form.elements.authority.checked) throw new Error('Confirm your authority to list this container.');
+    const auction = data.mode === 'Auction';
+    if (auction && new Date(data.closes_at) <= new Date(data.starts_at)) throw new Error('Choose an opening time before the closing time.');
+    if (auction && (wantsReview || page==='account') && new Date(data.starts_at) <= new Date()) throw new Error('Choose an auction opening time in the future.');
+    const reserve = auction && data.reserve ? Number(data.reserve) : null;
+    delete data.reserve;
+    delete data.authority;
+    data.starts_at = auction ? new Date(data.starts_at).toISOString() : '';
+    data.closes_at = auction ? new Date(data.closes_at).toISOString() : '';
+    const activeGallery = form.querySelector('[data-directory-gallery]');
+    if (wantsReview && !activeGallery.querySelector('li .admin-thumb')) throw new Error('Add at least one photo before sending your listing for review.');
+    const gallery = await saveGallery();
+    const payload = {p_data:data,p_reserve:reserve,p_gallery:gallery===null?null:JSON.parse(gallery)};
+    if (creating) {
+      draftId = await unwrap(api.rpc('save_listing_with_gallery',{...payload,p_id:draftId,p_send_for_review:wantsReview}));
+      location.assign(isStaff()?'/admin/?view=listings':'/account/?view=listings');
+    } else {
+      await unwrap(api.rpc('edit_listing_with_gallery',{...payload,p_id:form.dataset.listingId}));
+      await start();
+      setStatus(page==='account'?'Listing changes submitted for review.':'Listing changes saved.');
+    }
+  }
+
+  const adminSections = {
+    overview: 'Overview', listings: 'Listings', enquiries: 'Enquiries', directory: 'Directory',
+    members: 'Users', reports: 'Reports', team: 'Team Access', audit: 'Audit Log', settings: 'Settings'
+  };
+  const directoryChannels = [
+    ['Customs Brokers','/directory/customs-brokers/','brokers'],
+    ['Container Transport','/directory/container-transport/','carriers'],
+    ['Container Inspection','/directory/container-inspection/','inspectors']
+  ];
+  const catalogueView = group => group === 'listings' ? 'listings' : 'directory';
+  const adminHref = (view, params = '') => {
+    const route = view === 'demo' ? catalogueView(new URLSearchParams(params).get('group')) : view;
+    return '/admin/?view=' + route + params;
+  };
+  const adminViews = () => role === 'superadmin' ? Object.keys(adminSections) : ['overview','listings'];
+  const adminView = () => {
+    const view = query.get('view');
+    const group = query.get('group');
+    const isDirectoryGroup = directoryChannels.some(([, ,key])=>key===group);
+    if (role === 'superadmin') {
+      if ((view==='directory' || view==='demo') && isDirectoryGroup) return 'demo';
+      if ((view==='listings' || view==='demo') && group==='listings' && query.has('edit')) return 'demo';
+      if (view==='demo') return 'listings';
+    }
+    return adminViews().includes(view) ? view : 'overview';
+  };
+  const adminDays = [7,30,90].includes(Number(query.get('days'))) ? Number(query.get('days')) : 30;
+  const reportUnavailable = '<p class="admin-notice">Reporting is unavailable. Check the reporting migration and database connection.</p>';
+  const titleCase = value => value.replaceAll('_',' ').replace(/^./, char => char.toUpperCase());
+
+  const demoListingUrl = row => row.mode === 'Auction'
+    ? '/sea-containers/auction/?lot=' + row.id
+    : '/sea-containers/sample/?item=' + row.id;
+
+  const adminLayout = query.get('layout') === 'cards' ? 'cards' : 'list';
+  function layoutSwitch() {
+    return `<nav class="admin-layout-switch" aria-label="Display mode">${['list','cards'].map(layout=>{
+      const params = new URLSearchParams(query);
+      params.set('layout',layout);
+      return `<a href="/admin/?${params}"${layout===adminLayout?' aria-current="page"':''}>${layout==='list'?'List':'Cards'}</a>`;
+    }).join('')}</nav>`;
+  }
+
+  function adminRecords(headers, rows, empty) {
+    if (adminLayout !== 'cards' || !rows.length) return adminTable(headers,rows,empty);
+    return `<div class="workspace-record-grid">${rows.map(([name,...details])=>`<article class="workspace-record-card">
+      <h3>${name}</h3><dl>${details.map((value,index)=>`<div><dt>${headers[index+1]}</dt><dd>${value}</dd></div>`).join('')}</dl>
+    </article>`).join('')}</div>`;
+  }
+
+  async function catalogueRecords() {
+    const result = await api.rpc('market_catalogue_records');
+    return result.error?.code === 'PGRST202' ? {...await api.rpc('market_demo_display'),legacy:true} : result;
+  }
+
+  function recordEditHref(base,view,id,group) {
+    const route = view === 'demo' ? catalogueView(group) : view;
+    const params = new URLSearchParams({view:route,edit:String(id)});
+    if (group) params.set('group',group);
+    for (const key of ['layout','q','seller','type','queue','status','visibility']) {
+      if (query.get('view') === route && query.has(key)) params.set(key,query.get(key));
+    }
+    return base + '?' + params;
+  }
+
+  function editorBackHref(base) {
+    const params = new URLSearchParams(query);
+    for (const key of ['edit','panel','new']) params.delete(key);
+    if (base === '/admin/' && (params.get('view')==='demo' || params.get('group')==='listings')) {
+      params.set('view',catalogueView(params.get('group')));
+      if (params.get('group')==='listings') params.delete('group');
+    }
+    return base + '?' + params;
+  }
+
+  function profilePublicUrl(group,record) {
+    return group === 'listings' ? demoListingUrl(record) : {
+      carriers:'/directory/container-transport/profile/?carrier=',
+      inspectors:'/directory/container-inspection/profile/?inspector=',
+      brokers:'/directory/customs-brokers/profile/?broker='
+    }[group]+encodeURIComponent(record.id);
+  }
+
+  function editorHeader(record,group,back,publicUrl) {
+    const name = record.title || record.name;
+    return `<div class="record-editor-heading">
+      <a class="record-editor-back" href="${esc(back)}">← Back to list</a>
+      <div class="record-editor-identity">
+        ${group || record.photo_path ? adminPhoto(record,group) : ''}
+        <div><h2>${esc(name)}</h2><p>${esc([record.city || record.town,record.state].filter(Boolean).join(', '))}</p></div>
+        <div class="record-editor-meta">
+          <span class="admin-pill">${group ? (record.hidden?'Hidden':'Published') : esc(titleCase(record.status))}</span>
+          ${publicUrl ? `<a class="outline" href="${publicUrl}" target="_blank" rel="noopener">Preview website ↗</a>` : ''}
+        </div>
+      </div></div>`;
+  }
+
+  function editorAccordion(title,body,open=true) {
+    return `<details class="market-panel record-editor-section"${open?' open':''}>
+      <summary>${title}</summary><div class="record-editor-section-body">${body}</div></details>`;
+  }
+
+  function comparisonFacts(items) {
+    return `<dl class="editor-facts">${items.filter(([,value])=>value !== '' && value != null).map(([label,value])=>
+      `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+  }
+
+  function galleryPreview(photos,group) {
+    return `<ul class="editor-gallery">${photos.map(([style,label],index)=>`<li>
+      <span class="admin-thumb ${style || `admin-thumb-${group} p${index+1}`}" aria-hidden="true"></span>
+      <span>${esc(label)}</span></li>`).join('')}</ul>`;
+  }
+
+  function storefrontFacts(record,group) {
+    if (group==='listings') {
+      const auction = record.mode==='Auction';
+      const info = auction ? window.marketDemo.auctionInfo(record) : window.marketDemo.fixedInfo(record);
+      const facts = [['Listing type',record.mode],['Size',record.size+' ft'],['Condition',record.condition],['Location',record.city+', '+record.state]];
+      if (auction) facts.push(['Container type',info.type],['Colour',info.finish],['Lot number',window.marketDemo.auctionLotNumber(record.id)]);
+      else if (info.hireTerm) facts.push(['Minimum hire',info.hireTerm]);
+      const photos = auction ? window.marketDemo.auctionPhotos[record.id] : [[`admin-thumb-stock p${record.image}`,'Container cover photo']];
+      let extra = editorAccordion('Seller',comparisonFacts([['Seller name',record.sellerName]]));
+      if (auction) {
+        const formatDate = new Intl.DateTimeFormat('en-AU',{dateStyle:'full',timeStyle:'short',timeZone:record.timeZone});
+        extra = editorAccordion('Seller details',comparisonFacts([
+          ['Seller name',record.sellerName],['Seller type',info.seller.type],['Seller location',info.seller.location],['About the seller',info.seller.about]
+        ])) + editorAccordion('Auction schedule, reserve and activity',comparisonFacts([
+          ['Starts',formatDate.format(new Date(record.startsAt))],['Closes',formatDate.format(new Date(record.closesAt))],
+          ['Time zone',record.timeZone],['Bid increment',money.format(info.increment)],['Reserve status',info.reserve.status],
+          ['Published reserve',info.reserve.disclosedAmount == null ? null : money.format(info.reserve.disclosedAmount)],
+          ['Sample views',info.activity.views],['Sample watchers',info.activity.watchers]
+        ])) + editorAccordion('Bid history',adminTable(['Example bid','Amount'],info.steps.map((offset,index)=>[
+          String(index+1),money.format(record.price-offset)
+        ]),'No example bids.'));
+      }
+      return editorAccordion('Listing specifications',comparisonFacts(facts)) + editorAccordion('Listing photos',galleryPreview(photos,group)) + extra;
+    }
+    if(record.live) return '';
+    const info = window.marketDemo.directoryInfo(group,record);
+    const rating = (info.reviews.reduce((sum,review)=>sum+review.rating,0) / info.reviews.length).toFixed(1);
+    return editorAccordion(`Sample reviews · ${rating} / 5`,adminTable(['Reviewer','Rating','Review'],info.reviews.map(review=>[
+        esc(review.author || review.initial),esc(review.rating),`${review.title?`<strong>${esc(review.title)}</strong><br>`:''}${esc(review.text || review.quote)}`
+      ]),'No sample reviews.'),false);
+  }
+
+  const directoryChoices = {
+    carriers: {companyType:'Provider type', services:'Services', equipment:'Equipment', shipments:'Shipment types', freight:'Freight', sizes:'Container sizes'},
+    inspectors: {services:'Services', equipment:'Container equipment', attendance:'Attendance'},
+    brokers: {companyType:'Provider type', services:'Broker services', commodities:'Commodity specialisations'}
+  };
+
+  function directoryFields(record,group,creating=false) {
+    const peers = window.marketDemo.all(group);
+    const fields = directoryChoices[group];
+    const select = (key,label,values,current) => `<label>${label}<select name="${key}" data-content-field${Object.hasOwn(record.content || {},key)?'':' data-inherited'}>${
+      [...new Set([...values,current].filter(Boolean))].map(value=>`<option${value===current?' selected':''}>${esc(value)}</option>`).join('')
+    }</select></label>`;
+    const choices = Object.entries(fields).map(([key,label])=>{
+      if (key==='companyType') return select(key,label,peers.map(peer=>peer[key]),record[key]);
+      const current = record[key] || [];
+      const values = [...new Set([...peers.flatMap(peer=>peer[key] || []),...current])].sort();
+      return `<details class="editor-picker" data-directory-choice="${key}"><summary>${label} <span data-choice-count>${current.length} selected</span></summary>
+        <fieldset aria-label="${label}">${values.map(value=>`<label class="record-editor-check"><input type="checkbox" value="${esc(value)}"${current.includes(value)?' checked':''}> ${esc(value)}</label>`).join('')}</fieldset></details>`;
+    }).join('');
+    const input = (key,label,type='text')=>`<label>${label}<input name="${key}" type="${type}" ${type==='number'?'min="0" max="100000"':key==='town'?'maxlength="100" required':'maxlength="400"'} data-content-field${Object.hasOwn(record.content || {},key)?'':' data-inherited'} value="${esc(record[key])}"></label>`;
+    return editorAccordion('Business and location',`<div class="market-fields">${input('town','Suburb or city')}${select('state','State or territory',states,record.state)}</div>`) +
+      editorAccordion('Coverage and services',`<div class="market-fields">
+        <label>Service area<input name="coverage" list="directory-coverage" minlength="5" maxlength="400" ${creating?'required':''} data-content-field${Object.hasOwn(record.content || {},'coverage')?'':' data-inherited'} value="${esc(record.coverage)}">
+          <datalist id="directory-coverage">${options([...new Set(['Australia-wide',...peers.map(peer=>peer.coverage)].filter(Boolean))])}</datalist>
+        </label>${choices}</div>`) +
+      (group==='brokers'?editorAccordion('Trade lanes',`<div class="market-fields">${input('route','Example trade lane')}</div>`):group==='carriers'?editorAccordion('Transport routes and fleet',`<div class="market-fields">${input('origins','Pickup areas')}${input('destinations','Delivery areas')}${input('route','Example route')}${input('fleet','Fleet size','number')}</div>`):'');
+  }
+
+  const listingPhotos = row => row.gallery || (row.photo_path ? [{path:row.photo_path,label:'Cover photo'}] : []);
+
+  function photoEditor(photos,group) {
+    return editorAccordion(group==='containers'?'Listing photos':'Profile gallery',`<div data-directory-gallery data-group="${group}" data-photos="${esc(JSON.stringify(photos))}">
+      <label class="btn editor-upload">Upload Photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+      <p>Up to 8 photos. JPEG, PNG or WebP up to 8 MB each. The first image is the cover photo.</p>
+      <p role="status" data-gallery-message></p><ul class="editor-gallery"></ul></div>`);
+  }
+
+  function bindPhotoEditor(gallery) {
+    const photos = JSON.parse(gallery.dataset.photos);
+    const files = new Map();
+    const list = gallery.querySelector('ul');
+    const message = gallery.querySelector('[data-gallery-message]');
+    const picker = gallery.querySelector('input[type=file]');
+    let changed = false;
+    function render() {
+      list.innerHTML = photos.map((photo,index)=>`<li>
+        ${index===0?'<strong class="editor-cover-tag">Cover photo</strong>':''}
+        ${photo.stock!=null?`<span class="admin-thumb admin-thumb-${gallery.dataset.group} p${photo.stock+1}" aria-hidden="true"></span>`
+          : `<img class="admin-thumb" alt="" ${photo.preview?`src="${esc(photo.preview)}"`:`data-photo-path="${esc(photo.path)}"`}>`}
+        <label>Caption<input data-caption-index="${index}" maxlength="160" value="${esc(photo.label)}"></label>
+        <div class="editor-photo-actions">${index?`<button class="outline" type="button" data-cover="${index}">Make cover</button>`:''}
+        ${index?`<button class="outline" type="button" data-move="${index}" aria-label="Move photo ${index+1} earlier">↑</button>`:''}
+        <button class="outline" type="button" data-remove="${index}">Remove</button></div></li>`).join('') || '<li>No gallery photos.</li>';
+      for (const image of list.querySelectorAll('[data-photo-path]')) {
+        renderPhoto(image,image.dataset.photoPath);
+      }
+    }
+    picker.addEventListener('change',()=>{
+      const chosen = [...picker.files];
+      picker.value = '';
+      if (chosen.length+photos.length>8) { message.textContent='Remove a photo or select fewer files. Maximum 8 photos.'; return; }
+      if(chosen.some(file=>!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8388608)) {
+        message.textContent='Choose JPEG, PNG or WebP images no larger than 8 MB.'; return;
+      }
+      for(const file of chosen) {
+        const preview = URL.createObjectURL(file);
+        files.set(preview,file);
+        photos.push({preview,label:''});
+      }
+      changed ||= chosen.length>0;
+      message.textContent='Save the page to apply gallery changes.';
+      render();
+    });
+    list.addEventListener('input',event=>{
+      if(event.target.dataset.captionIndex===undefined) return;
+      photos[Number(event.target.dataset.captionIndex)].label=event.target.value;
+      changed=true;
+    });
+    list.addEventListener('click',event=>{
+      const {remove,cover,move} = event.target.dataset;
+      if(remove===undefined && cover===undefined && move===undefined) return;
+      const [photo] = photos.splice(Number(remove ?? cover ?? move),1);
+      if (cover!==undefined) photos.unshift(photo);
+      else if(move!==undefined) photos.splice(Number(move)-1,0,photo);
+      else if(photo.preview) { URL.revokeObjectURL(photo.preview); files.delete(photo.preview); }
+      changed=true;
+      message.textContent='Save the page to apply gallery changes.';
+      render();
+    });
+    render();
+    return async ()=>{
+      if(!changed) return null;
+      if (gallery.dataset.group!=='containers' && photos.some(photo=>/[<>&"]/u.test(photo.label))) throw new Error('Use plain text in photo captions.');
+      const saved = [];
+      for(const photo of photos) {
+        if(photo.preview && !photo.path) photo.path=await uploadListingPhoto(files.get(photo.preview),gallery.dataset.group==='containers'?'listings':'directory');
+        saved.push(photo.stock!=null?{stock:photo.stock,label:photo.label}:{path:photo.path,label:photo.label});
+      }
+      return JSON.stringify(saved);
+    };
+  }
+
+  function catalogueContentFields(record,group) {
+    const stored = record.content || {};
+    const groups = group === 'listings'
+      ? [['Container details',[['description','Listing description'],['conditionNotes','Condition notes']]],['Inspection and pickup',[['pickup','Inspection and pickup instructions']]]]
+      : [['Provider overview',[['description','About the provider']]],
+         ['Jobs and enquiries',[['example','Example job'],['notes','What to include in an enquiry']]]];
+    const listing = group==='listings' ? (record.mode==='Auction' ? window.marketDemo.auctionInfo(record) : window.marketDemo.fixedInfo(record)) : null;
+    const fallback = listing ? {
+      description:listing.description,conditionNotes:listing.condition,pickup:listing.pickup
+    } : {
+      description:(record.id?window.marketDemo.directoryInfo(group,record).about:[]).filter(Boolean).join('\n\n'),
+      coverage:record.coverage,services:record.services?.join(', '),example:record.example,notes:record.notes
+    };
+    return groups.map(([heading,fields])=>editorAccordion(heading,fields.map(([key,label])=>
+      `<label>${label}<textarea name="${key}" data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} rows="${key==='description'?7:4}" maxlength="3000"${group==='listings'?' placeholder="Leave blank to use the current sample text"':''}>${esc(stored[key] ?? fallback[key] ?? '')}</textarea></label>`
+    ).join(''))).join('');
+  }
+
+  function catalogueEditor(record,group,member=false) {
+    const back = editorBackHref(member?'/account/':'/admin/');
+    const listing = group==='listings';
+    const settings = member ? editorAccordion('Provider identity',`<label>Provider name<input name="label" minlength="2" maxlength="140" required value="${esc(record.name)}"></label>`) : editorAccordion('Listing settings',`
+      <div class="market-fields">
+        <label>${listing?'Listing title':'Provider name'}<input name="label" maxlength="140" minlength="2" required value="${esc(record.title || record.name)}"></label>
+        ${listing?`<label>Price (AUD)<input name="price" type="number" min="0.01" max="999999999.99" step="0.01" required value="${record.price}"></label>`:''}
+      </div>
+      ${listing?'':`<label class="record-editor-check"><input type="checkbox" name="featured" ${record.featured?'checked':''}> Featured in the directory</label>`}
+      <label class="record-editor-check"><input type="checkbox" name="hidden" ${record.hidden?'checked':''}> Hide from the website</label>`);
+    const access = listing || member ? '' : editorAccordion('Member editing access',`
+      <form class="record-editor-form" data-directory-owner="${esc(record.id)}" data-group="${group}">
+        <label>Verified member email<input name="email" type="email" autocomplete="off"></label>
+        <p>To remove editing access, leave the email blank.</p><button class="outline">Update Member Access</button>
+      </form>`,false);
+    return `<div class="record-editor">${editorHeader(record,group,back,record.hidden?'':profilePublicUrl(group,record))}
+      <form class="record-editor-form" data-catalogue-content="${esc(record.id)}" data-group="${esc(group)}">
+        ${settings}${catalogueContentFields(record,group)}${listing?storefrontFacts(record,group):directoryFields(record,group)+photoEditor(window.marketDemo.directoryGallery(group,record),group)+storefrontFacts(record,group)}
+        <div class="record-editor-actions"><button class="btn">${member?'Submit for Review':'Save All Changes'}</button>${!member&&!listing&&record.hidden?'<button class="outline" value="publish">Publish Profile</button>':''}
+        ${member?'<span>The profile is hidden until an admin approves your changes.</span>':''}</div>
+      </form>${access}</div>`;
+  }
+
+  async function listingContentForm(row,member=false,creating=false) {
+    const base = member?'/account/':'/admin/';
+    const canEdit = creating || ['draft','pending','published','changes_requested'].includes(row.status) && (!member || row.status==='published');
+    const selected = (values,current) => [...new Set([...values,current].filter(Boolean))].map(value=>
+      `<option${value===current?' selected':''}>${esc(value)}</option>`).join('');
+    const dateInput = value => {
+      if (!value) return '';
+      const time = new Date(value);
+      return new Date(time.getTime()-time.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    };
+    const reserve = canEdit && row.id && row.mode==='Auction' ? await unwrap(api.rpc('my_listing_reserve',{p_id:row.id})) : null;
+    const body = canEdit ? `<form class="record-editor-form" id="market-edit-page" data-create="${creating}" data-listing-id="${esc(row.id)}">
+      ${editorAccordion('Listing basics',`<div class="market-fields">
+        <label>Listing title<input name="title" value="${esc(row.title)}" minlength="5" maxlength="140" required></label>
+        <label>Listing type<select name="mode">${selected(modes,row.mode)}</select></label>
+        <label>Container size<select name="size">${selected(['10 ft','20 ft','40 ft','Other'],row.size)}</select></label>
+        <label>Container type<select name="kind">${selected(types,row.kind)}</select></label>
+        <label>Condition<select name="condition">${selected(['New / one-trip','Used'],row.condition)}</select></label>
+      </div>`)}
+      ${editorAccordion('Pricing and terms',`
+        <label><span id="market-price-label">Price (AUD)</span><input name="price" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(row.price)}" required></label>
+        <div class="market-fields" id="market-auction-fields" hidden>
+          <label>Starts (device time)<input type="datetime-local" name="starts_at" value="${esc(dateInput(row.starts_at))}"></label>
+          <label>Closes (device time)<input type="datetime-local" name="closes_at" value="${esc(dateInput(row.closes_at))}"></label>
+          <label>Private reserve (AUD)<input name="reserve" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(reserve)}"></label>
+        </div>
+        <label id="market-hire-term" hidden>Minimum hire term<input name="hire_term" maxlength="120" value="${esc(row.hire_term)}"></label>`)}
+      ${editorAccordion('Container details',`<label>Listing description and condition notes<textarea name="description" minlength="20" maxlength="5000" rows="7" required>${esc(row.description)}</textarea></label>`)}
+      ${editorAccordion('Location and pickup',`<div class="market-fields">
+        <label>Pickup suburb or city<input name="city" maxlength="100" value="${esc(row.city)}" required></label>
+        <label>State or territory<select name="state">${selected(states,row.state)}</select></label></div>
+        <label>Inspection and pickup instructions<textarea name="pickup" minlength="4" maxlength="1800" rows="4" required>${esc(row.pickup)}</textarea></label>`)}
+      ${photoEditor(listingPhotos(row),'containers')}
+      ${creating?`<label class="record-editor-check"><input type="checkbox" name="authority"> I have authority to list this container and confirm the details are accurate.</label>`:''}
+      <div class="record-editor-actions">${creating?
+        '<button class="outline" value="draft">Save Draft</button><button class="btn" value="submit">Send for Review</button>':
+        `<button class="btn">${member?'Send Changes for Review':'Save All Changes'}</button>`}
+      ${member&&!creating?'<span>The listing is hidden while an admin reviews your changes.</span>':''}</div></form>`
+      : section('Listing submitted','<p>You can edit this page again after it is published, or edit a draft if changes are requested.</p>');
+    return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${body}</div>`;
+  }
+
+  function directoryCreation(group,member=false) {
+    const base = member?'/account/':'/admin/';
+    const selected = directoryChannels.some(([, ,key])=>key===group);
+    const route = base+'?view=directory&new=1';
+    if (!selected) return section('Choose a directory',`<div class="admin-directory-grid">${directoryChannels.map(([label,,key])=>
+      `<a class="outline" href="${route}&group=${key}">${label}</a>`).join('')}</div>`);
+    const category = directoryChannels.find(([,,key])=>key===group)[0];
+    const record = {content:{},state:'',services:[]};
+    return `<div class="record-editor"><a class="record-editor-back" href="${route}">← Choose a different directory</a>
+      <form id="market-directory-create" class="record-editor-form" data-group="${group}">
+      ${editorAccordion(category,`<label>Provider name<input name="label" minlength="2" maxlength="140" required></label>`)}
+      ${directoryFields(record,group,true)}
+      ${catalogueContentFields(record,group)}
+      ${photoEditor([],group)}
+      ${member?'':editorAccordion('Visibility','<label class="record-editor-check"><input type="checkbox" name="featured"> Feature this provider</label>')}
+      <div class="record-editor-actions">${member?'<button class="btn">Send for Review</button>':'<button class="outline" value="hidden">Save Hidden</button><button class="btn" value="publish">Publish Profile</button>'}</div>
+      </form></div>`;
+  }
+
+  function adminTable(headers, rows, empty) {
+    return rows.length ? `<div class="admin-table-wrap"><table class="admin-table">
+      <thead><tr>${headers.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(cells=>`<tr>${cells.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      : `<p class="admin-empty">${empty}</p>`;
+  }
+
+  function metricCards(metrics) {
+    return `<div class="admin-metrics">${metrics.map(([label,count,url,description])=>
+      `<a href="${url}" class="admin-metric"><span>${label}</span><strong>${count ?? '—'}</strong><small>${description}</small><span class="admin-metric-arrow" aria-hidden="true">↗</span></a>`
+    ).join('')}</div>`;
+  }
+
+  function reportBars(title, rows, href, linkText) {
+    const maximum = Math.max(1,...rows.map(([,count])=>count));
+    return section(title,`<ul class="admin-bars">${rows.map(([label,count])=>`<li><div><span>${esc(label)}</span><strong>${count}</strong></div>
+      <span class="admin-bar-track" aria-hidden="true"><span style="width:${count/maximum*100}%"></span></span></li>`).join('')}</ul>
+      <a class="admin-panel-link" href="${href}">${linkText} ↗</a>`);
+  }
+
+  const workspaceIcons = {
+    overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+    listings:'M3 6h18v13H3z M7 9v7m5-7v7m5-7v7',
+    enquiries:'M4 5h16v11H8l-4 4z M8 9h8m-8 3h5',
+    directory:'M3 5h7l2 2h9v12H3z',
+    members:'M15 19v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4 M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    reports:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
+    team:'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z M9 12l2 2 4-4',
+    audit:'M6 3h12v18H6z M9 8h6m-6 4h6m-6 4h4',
+    settings:'M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-6 2v4',
+    profile:'M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0'
+  };
+  const workspaceIcon = key => `<svg class="workspace-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${workspaceIcons[key]}"/></svg>`;
+
+  function workspaceShell({area,roleLabel,base,view,sections,href,content,action='',heading=sections[view]}) {
+    const staff = base === '/admin/';
+    const listingLinks = staff
+      ? [['All listings',href('listings')], ['Awaiting review',href('listings','&queue=review')], ...modes.map(mode=>[mode,href('listings','&type='+encodeURIComponent(mode))])]
+      : [['All listings',href('listings')],['Drafts',href('listings')+'&status=draft'],['Awaiting review',href('listings')+'&status=pending'],
+         ['Changes requested',href('listings')+'&status=changes_requested'],['Published',href('listings')+'&status=published']];
+    const enquiryLinks = [['All enquiries',href('enquiries')], ...directoryChannels.map(([label])=>[label,href('enquiries')+'&channel='+encodeURIComponent(label)])];
+    const submenus = {
+      listings: listingLinks,
+      enquiries: enquiryLinks,
+      ...(staff ? {directory: [['Directory overview',href('directory')],...directoryChannels.map(([label,,group])=>[label,href('demo','&group='+group)])]} : {})
+    };
+    const match = url => {
+      const target = new URL(url,location.origin).searchParams;
+      const routeKeys = ['view','status','queue','type','channel','group'];
+      const sampleListingEdit = staff && view==='demo' && query.get('group')==='listings';
+      return routeKeys.every(key => {
+        if (sampleListingEdit && key==='group') return !target.has(key);
+        const value = key==='view' && staff && view==='demo' ? catalogueView(query.get('group')) : query.get(key);
+        return (value || (key==='view' ? 'overview' : null)) === target.get(key);
+      });
+    };
+    const navigation = Object.entries(sections).map(([key,label])=>{
+      const links = submenus[key];
+      const directoryProfile = view === 'demo' && directoryChannels.some(([, ,group])=>group===query.get('group'));
+      if (!links) return `<a href="${href(key)}"${key===view && !(key==='demo' && directoryProfile)?' aria-current="page"':''}>${workspaceIcon(key)}<span>${label}</span></a>`;
+      const active = key===view || (key==='directory' && directoryProfile) || (key==='listings' && view==='demo' && !directoryProfile);
+      return `<details class="workspace-submenu"${active?' open':''}><summary>${workspaceIcon(key)}<span>${label}</span></summary>
+        <div class="workspace-submenu-links">${links.map(([name,url])=>`<a href="${url}"${match(url)?' aria-current="page"':''}>${name}</a>`).join('')}</div></details>`;
+    }).join('');
+    document.body.classList.add('admin-console-active');
+    return `<div class="admin-console"><aside class="admin-sidebar"><div class="admin-identity"><a class="brand" href="${base}"><i aria-hidden="true"></i><span>Container Junction</span></a><small>${area}</small></div>
+      <details class="workspace-menu" open><summary>Workspace navigation</summary>
+      <nav aria-label="${area} navigation">${navigation}</nav></details>
+      <div class="admin-sidebar-end"><a href="/">View website ↗</a><button type="button" data-sign-out>Sign Out</button></div></aside>
+      <div class="admin-main"><header class="admin-topline"><span class="workspace-location">${area} / ${heading}</span>
+      <div class="workspace-account"><span class="workspace-avatar" aria-hidden="true">${esc(user.email?.slice(0,1).toUpperCase() || 'U')}</span><span class="workspace-account-details"><strong>${roleLabel}</strong><span>${esc(user.email)}</span></span></div></header>
+      <div class="workspace-heading"><h1>${heading}</h1>${action}</div>${content}</div></div>`;
+  }
+
+  function adminPhoto(record, group) {
+    const galleryCover=group && group!=='listings' ? window.marketDemo.directoryGallery(group,record)[0] : null;
+    const path=record.photo_path || galleryCover?.path;
+    if (path) return `<img class="admin-thumb" data-path="${esc(path)}" alt="" hidden>`;
+    if (!group || record.live && !galleryCover) return '';
+    if (group === 'listings') {
+      const tile = record.mode === 'Auction' && record.id >= 7
+        ? `admin-thumb-specialty specialty-photo-${(record.id-7)*2}`
+        : `admin-thumb-stock p${record.image}`;
+      return `<span class="admin-thumb ${tile}" aria-hidden="true"></span>`;
+    }
+    return `<span class="admin-thumb admin-thumb-${group} p${Number(galleryCover?.stock ?? record.photo ?? 0)+1}" aria-hidden="true"></span>`;
+  }
+
+  async function adminPage() {
+    if (!isStaff()) return signedInPanel() + section('Access restricted','<p>This account does not have marketplace admin access.</p>');
+    const view = adminView();
+    const superadmin = role === 'superadmin';
+    const currentRole = superadmin ? 'Super admin' : 'Listing reviewer';
+    let content;
+    const editId = query.get('edit');
+    if (superadmin && view === 'listings' && editId) {
+      const row = uuidPattern.test(editId) ? await unwrap(api.from('market_listings').select('id,title,mode,status,size,kind,condition,price,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
+        .eq('id',editId).eq('demo',false).maybeSingle()) : null;
+      content = row ? await listingContentForm(row) : section('Listing unavailable','<p>This listing could not be found.</p>');
+    } else if (view === 'overview') {
+      const listings = api.from('market_listings');
+      const [pending, published, report] = await Promise.all([
+        listings.select('id',{count:'exact',head:true}).eq('status','pending'),
+        listings.select('id',{count:'exact',head:true}).eq('status','published'),
+        superadmin ? api.rpc('market_admin_report',{p_days:adminDays}) : {data:null}
+      ]);
+      const metrics = [
+        ['Pending review',pending.count,adminHref('listings'),'Listings awaiting a decision'],
+        ['Published listings',published.count == null ? null : published.count + window.marketDemo.visible('listings').length,adminHref('listings'),'Currently visible listings']
+      ];
+      if (superadmin) metrics.push(
+        ['Users',report.data?.members,adminHref('members'),'Registered accounts'],
+        ['New enquiries',report.data ? Object.values(report.data.channels).reduce((sum,value)=>sum+value,0) : null,adminHref('enquiries'),'Past '+adminDays+' days']
+      );
+      if (superadmin) {
+        const delivery = await api.rpc('admin_notification_summary');
+        if (delivery.data) metrics.push(
+          ['Unanswered over 1 day',delivery.data.unanswered_over_1_day,adminHref('enquiries','&status=new'),'Admin and triage requests'],
+          ['Failed notifications',delivery.data.counts?.dead || 0,adminHref('enquiries'),'Emails that could not be delivered']
+        );
+      }
+      const periods = superadmin ? `<nav class="admin-period" aria-label="Overview date range">${[7,30,90].map(days=>`<a href="${adminHref('overview','&days='+days)}"${days===adminDays?' aria-current="page"':''}>Last ${days} days</a>`).join('')}</nav>` : '';
+      content = periods + metricCards(metrics);
+      if (superadmin) {
+        const reports = report.data;
+        content += reports ? `<div class="admin-report-grid">
+          ${reportBars('Enquiries by channel',[...new Set(channels)].map(channel=>[channel,reports.channels[channel] || 0]),adminHref('enquiries'),'Open enquiries')}
+          ${reportBars('Published inventory by type',modes.map(mode=>[mode,(reports.listing_types[mode] || 0) + window.marketDemo.visible('listings').filter(record=>record.mode===mode).length]),adminHref('listings'),'Open listings')}
+        </div>` + section('Recent listing activity',activityTable(reports.activity)) : reportUnavailable;
+      }
+    } else if (view === 'listings') {
+      const typeFilter = modes.includes(query.get('type')) ? query.get('type') : '';
+      const reviewOnly = query.get('queue') === 'review';
+      const search = (query.get('q') || '').trim().slice(0,120);
+      const sellerSearch = (query.get('seller') || '').trim().slice(0,120);
+      const matchingOwners = sellerSearch ? await unwrap(api.from('profiles').select('id,display_name')
+        .ilike('display_name','%'+sellerSearch+'%')) : null;
+      let request = api.from('market_listings').select('id,title,mode,status,demo,city,state,price,photo_path,owner_id,description,pickup')
+        .in('status',reviewOnly ? ['pending'] : !superadmin ? ['pending','published'] : ['pending','published','draft','changes_requested','archived']).order('created_at',{ascending:false}).limit(100);
+      if (typeFilter) request = request.eq('mode',typeFilter);
+      if (search) request = request.ilike('title','%'+search+'%');
+      if (matchingOwners?.length) request = request.in('owner_id',matchingOwners.map(row=>row.id));
+      const [rows, demoResult] = await Promise.all([
+        matchingOwners?.length === 0 ? [] : unwrap(request),
+        superadmin ? catalogueRecords() : null
+      ]);
+      const ownerIds = [...new Set(rows.map(row=>row.owner_id))];
+      const owners = matchingOwners || (ownerIds.length ? await unwrap(api.from('profiles').select('id,display_name').in('id',ownerIds)) : []);
+      const ownerNames = new Map(owners.map(row=>[row.id,row.display_name]));
+      if (demoResult?.data) window.marketDemo.apply(demoResult.data);
+      const publicDemos = superadmin && demoResult?.data ? window.marketDemo.all('listings').filter(row=>(!typeFilter || row.mode===typeFilter) && row.title.toLowerCase().includes(search.toLowerCase()) && (row.sellerName || '').toLowerCase().includes(sellerSearch.toLowerCase())) : [];
+      const publishedRows = rows.filter(row=>row.status==='published').map(row=>[
+        `<span class="admin-record-name">${row.photo_path ? adminPhoto(row) : ''}<a href="${listingUrl(row.id)}">${esc(row.title)}</a></span>`,esc(ownerNames.get(row.owner_id) || (row.demo ? 'Sample seller' : 'Seller profile unavailable')),esc(row.mode),esc(row.city + ', ' + row.state),money.format(row.price),
+        'Published',
+        row.demo ? `<a href="${adminHref('settings')}">Demo data settings</a>` : `<button type="button" class="text-btn" data-archive="${row.id}">Archive</button>${superadmin ? ` <a href="${recordEditHref('/admin/','listings',row.id)}">Edit page</a>` : ''}`
+      ]);
+      const unpublishedRows = rows.filter(row=>['draft','changes_requested','archived'].includes(row.status)).map(row=>[
+        `<span class="admin-record-name">${adminPhoto(row)}${esc(row.title)}</span>`,esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable'),
+        esc(row.mode),esc(row.city+', '+row.state),money.format(row.price),esc(titleCase(row.status)),
+        row.status==='archived'?`<a href="${listingUrl(row.id)}">Preview</a>`:
+        row.owner_id===user.id?`<a href="/submit-listing/?id=${row.id}">Continue listing</a>`:`<a href="${recordEditHref('/admin/','listings',row.id)}">Edit listing</a>`
+      ]);
+      const demoRows = publicDemos.map(row=>[
+        `<span class="admin-record-name">${adminPhoto(row,'listings')}${row.hidden ? esc(row.title) : `<a href="${demoListingUrl(row)}">${esc(row.title)}</a>`}</span>`,
+        esc(row.sellerName || 'Sample seller'),esc(row.mode),esc(row.city + ', ' + row.state),money.format(row.price),
+        `<span class="admin-pill">${row.hidden ? 'Hidden' : 'Published'}</span>`,
+        `<a href="${recordEditHref('/admin/','demo',row.id,'listings')}">Edit listing</a>`
+      ]);
+      const columns = ['Listing','Seller','Type','Location','Price','Status','Actions'];
+      const scope = reviewOnly ? '&queue=review' : typeFilter ? '&type='+encodeURIComponent(typeFilter) : '';
+      const searchForm = `<form class="admin-search workspace-filter" action="/admin/">
+        <input type="hidden" name="view" value="listings"><input type="hidden" name="layout" value="${adminLayout}">
+        ${reviewOnly ? '<input type="hidden" name="queue" value="review">' : typeFilter ? `<input type="hidden" name="type" value="${esc(typeFilter)}">` : ''}
+        <label>Search listings<input type="search" name="q" value="${esc(search)}" placeholder="Listing title" maxlength="120"></label>
+        <label>Seller name<input type="search" name="seller" value="${esc(sellerSearch)}" placeholder="Person or business name" maxlength="120"></label>
+        <button class="btn">Search</button>${search || sellerSearch ? `<a href="${adminHref('listings',scope)}">Clear</a>`:''}</form>`;
+      content = searchForm + (reviewOnly ? '' : layoutSwitch() + section(typeFilter ? `Published listings · ${typeFilter}` : 'Published listings',adminRecords(columns,[
+        ...publishedRows,...demoRows.filter((_,index)=>!publicDemos[index].hidden)
+      ],search || sellerSearch ? 'No published listings match your search.' : 'No published listings.')) +
+        (demoResult?.error ? '<p class="admin-notice">Storefront test listings could not be loaded.</p>' : '') +
+        (publicDemos.some(row=>row.hidden) ? section('Hidden listings',adminRecords(columns,demoRows.filter((_,index)=>publicDemos[index].hidden),'')) : '') +
+        (unpublishedRows.length?section('Drafts, requested changes and archived listings',adminRecords(columns,unpublishedRows,'')):'')) +
+        section('Awaiting review',rows.filter(row=>row.status==='pending').map(row=>`
+          <details class="admin-review"><summary><span class="admin-record-name">${row.photo_path ? adminPhoto(row) : ''}<strong>${esc(row.title)}</strong></span> <span>${esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable')} · ${esc(row.mode)} · ${esc(row.city)}, ${esc(row.state)} · ${money.format(row.price)}</span></summary>
+          <p><a href="${listingUrl(row.id)}">Open listing details ↗</a></p>
+          ${superadmin && !row.demo ? `<p><a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a></p>` : ''}
+          <form data-review="${row.id}"><label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
+          <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form></details>`).join('') || '<p class="admin-empty">No listings are waiting for approval.</p>');
+    } else if (view === 'enquiries') {
+      content = superadmin ? await adminInboxPanel() : await enquiriesPanel();
+    } else if (view === 'directory' || view === 'reports') {
+      const {data:report} = await api.rpc('market_admin_report',{p_days:adminDays});
+      const period = `<nav class="admin-period" aria-label="Report date range">${[7,30,90].map(days=>`<a href="${adminHref(view,'&days='+days)}"${days===adminDays?' aria-current="page"':''}>Last ${days} days</a>`).join('')}</nav>`;
+      if (view === 'directory') {
+        const {data:directoryRecords} = await catalogueRecords();
+        if (directoryRecords) window.marketDemo.apply(directoryRecords);
+        content = query.has('new') ? directoryCreation(query.get('group')) : period + `<div class="admin-directory-grid">${directoryChannels.map(([label,url,group])=>{
+          const all = window.marketDemo.all(group);
+          const visible = all.filter(record=>!record.hidden);
+          return `<section class="market-panel admin-directory-card">
+            <div class="admin-directory-image admin-thumb-${group}" aria-hidden="true"></div><h2>${label}</h2><dl><div><dt>Visible profiles</dt><dd>${visible.length}</dd></div>
+            <div><dt>Hidden profiles</dt><dd>${all.length-visible.length}</dd></div>
+            <div><dt>Visible featured</dt><dd>${visible.filter(record=>record.featured).length}</dd></div>
+            <div><dt>Enquiries</dt><dd>${report ? report.channels[label] || 0 : '—'}</dd></div></dl>
+            <div class="market-actions"><a class="outline" href="${adminHref('demo','&group='+group)}">Manage Profiles</a><a href="${url}">View Directory ↗</a></div></section>`;
+        }).join('')}</div>`;
+      } else {
+        content = period + (report ? section('Accounts',adminTable(['Metric','Count'],[
+          ['Accounts created',report.joined],['Accounts with a sign-in in this period',report.signed_in],['Registered accounts, all time',report.members]
+        ],'')) + section('Enquiries by channel',adminTable(['Channel','Enquiries'],['Seller',...channels].map(channel=>[channel,report.channels[channel] || 0]),'')) +
+        section('Published inventory by type · current',adminTable(['Listing type','Published'],modes.map(mode=>[mode,(report.listing_types[mode] || 0) + window.marketDemo.visible('listings').filter(record=>record.mode===mode).length]),'')) : reportUnavailable);
+      }
+    } else if (view === 'members') {
+      const search = (query.get('q') || '').trim().slice(0,120);
+      const pageNumber = Math.min(10000,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
+      const [membersResult,catalogue] = await Promise.all([
+        api.rpc('market_admin_members',{p_query:search,p_page:pageNumber}),catalogueRecords()
+      ]);
+      const {data:members} = membersResult;
+      if (catalogue.data) window.marketDemo.apply(catalogue.data);
+      const identityRows = [];
+      const sellerNames = new Set(window.marketDemo.all('listings').map(record=>record.sellerName).filter(Boolean));
+      for (const name of sellerNames) {
+        identityRows.push([name,'Sample seller',`<a href="/admin/?view=listings&seller=${encodeURIComponent(name)}">View listings</a>`]);
+      }
+      const directoryNames = {carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
+      for (const [, ,group] of directoryChannels) {
+        for (const record of window.marketDemo.all(group)) {
+          identityRows.push([record.name,directoryNames[group],`<a href="${recordEditHref('/admin/','demo',record.id,group)}">Open profile editor</a>`]);
+        }
+      }
+      const authors = new Set([...window.marketDemo.sampleReviews,...window.marketDemo.brokerReviews,...window.marketDemo.inspectorReviews].map(review=>review.author || review.initial));
+      for (const name of authors) identityRows.push([name,'Sample reviewer','—']);
+      const samples = identityRows.filter(([name,type])=>`${name} ${type}`.toLowerCase().includes(search.toLowerCase()));
+      const memberPage = index => adminHref(view,'&q='+encodeURIComponent(search)+'&p='+index);
+      content = section('User accounts',`<form class="admin-search" action="/admin/"><input type="hidden" name="view" value="members"><label>Search by name or email<input type="search" name="q" value="${esc(search)}" maxlength="120"></label><button class="btn">Search</button></form>` +
+        (members ? adminTable(['User','Role','Email status','Account','Joined','Last signed in','Access'],members.slice(0,25).map(member=>[
+          `<strong>${esc(member.display_name || member.email || 'Account')}</strong><br><small>${esc(member.display_name ? member.email : '')}</small>`,esc(member.role),
+          member.verified ? 'Verified' : 'Unverified',member.suspended ? '<span class="admin-pill">Suspended</span>' : 'Active',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
+          [member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Manage reviewer access</a>` : '',
+            member.role !== 'Super admin' ? `<button type="button" class="text-btn" data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}">${member.suspended?'Reactivate':'Suspend'}</button>` : ''].filter(Boolean).join(' ') || '—'
+        ]),'No matching accounts.') : reportUnavailable) +
+        `<nav class="admin-period" aria-label="User result pages">${pageNumber ? `<a href="${memberPage(pageNumber-1)}">Previous</a>` : ''}${members?.length > 25 ? `<a href="${memberPage(pageNumber+1)}">Next</a>` : ''}</nav>`) + section(`Storefront test identities · ${samples.length}`,
+          '<p>These names come from sample listings, directory profiles, and reviews. They do not have sign-in accounts.</p>' +
+          adminTable(['Name','Role on the storefront','Record'],samples.map(([name,type,link])=>[esc(name),esc(type),link]),'No test identities match this search.'));
+    } else if (view === 'demo') {
+      const {data,error,legacy} = await catalogueRecords();
+      if (data) window.marketDemo.apply(data);
+      const groups = {listings:'Container listings',...Object.fromEntries(directoryChannels.map(([label,,key])=>[key,label]))};
+      const group = Object.hasOwn(groups,query.get('group')) ? query.get('group') : 'listings';
+      const records = window.marketDemo.all(group);
+      const search = (query.get('q') || '').trim().slice(0,120);
+      const visibility = ['visible','hidden','featured'].includes(query.get('visibility')) ? query.get('visibility') : '';
+      const matching = records.filter(record =>
+        (!visibility || (visibility === 'featured' ? record.featured : visibility === 'hidden' ? record.hidden : !record.hidden)) &&
+        [record.title || record.name, record.city || record.town, record.state, record.mode].join(' ').toLowerCase().includes(search.toLowerCase())
+      );
+      const tabs = directoryChannels.map(([label,,key])=>`<a href="${adminHref('demo','&group='+key)}"${key===group?' aria-current="page"':''}>${label} · ${window.marketDemo.all(key).length}</a>`).join('');
+      const listing = group === 'listings';
+      const recordRows = matching.map(record=>{
+        const name = esc(record.title || record.name);
+        const publicUrl = profilePublicUrl(group,record);
+        const edit = `<a class="outline" href="${recordEditHref('/admin/','demo',record.id,group)}">Edit page</a>`;
+        return [
+          `<span class="admin-record-name">${adminPhoto(record,group)}${record.hidden?`<strong>${name}</strong>`:`<a href="${publicUrl}">${name}</a>`}</span>`,
+          esc((record.city || record.town) + ', ' + record.state),
+          listing ? money.format(record.price) : esc(record.services.join(', ')),
+          `<span class="admin-pill">${record.hidden?'Hidden':'Published'}${record.featured?' · Featured':''}</span>`,edit
+        ];
+      });
+      const groupUrl = adminHref('demo','&group='+group);
+      const creation = !listing && query.has('new') ? directoryCreation(group) : '';
+      const selected = editId && records.find(record=>String(record.id)===editId);
+      content = editId ? (selected && !error && !legacy ? catalogueEditor(selected,group) : section('Record unavailable','<p>This record could not be opened.</p>'))
+        : creation || `<nav class="admin-period" aria-label="Directory groups">${tabs}</nav>` +
+        (error ? '<p class="admin-notice">The catalogue could not connect to the database.</p>' : legacy && !listing ? '<p class="admin-notice">Adding profiles requires the directory listing migration.</p>' : '') +
+        `<form class="admin-search workspace-filter" action="/admin/">
+          <input type="hidden" name="view" value="directory"><input type="hidden" name="group" value="${group}"><input type="hidden" name="layout" value="${adminLayout}">
+          <label>Search records<input type="search" name="q" value="${esc(search)}" maxlength="120"></label>
+          <label>Visibility<select name="visibility">${[['','All records'],['visible','Visible'],['hidden','Hidden'],...(listing?[]:[['featured','Featured']])].map(([value,label])=>`<option value="${value}"${value===visibility?' selected':''}>${label}</option>`).join('')}</select></label>
+          <button class="btn">Filter</button><a href="${groupUrl}&layout=${adminLayout}">Clear</a></form>` + layoutSwitch() +
+        section(groups[group],`<p class="admin-result-count">${matching.length} of ${records.length} records</p>` +
+          adminRecords([listing?'Listing':'Provider','Location',listing?'Price':'Services','Status','Actions'],recordRows,'No records match these filters.'));
+    } else if (view === 'audit') {
+      const [log,requests] = await Promise.all([api.rpc('admin_audit_log',{p_limit:100,p_offset:0}),api.rpc('admin_deletion_requests')]);
+      const missing = '<p class="admin-notice">This screen needs the latest database update (migration 013).</p>';
+      const actionLabels = {user_suspended:'User suspended',user_reactivated:'User reactivated',super_admin_granted:'Super admin granted',super_admin_removed:'Super admin removed',
+        deletion_requested:'Deletion requested',deletion_approved:'Deletion approved',deletion_declined:'Deletion declined'};
+      content = section('Account deletion requests',requests.error ? missing : adminTable(['Requested','Account','Reason','Status','Action'],requests.data.map(item=>[
+        esc(date(item.requested_at)),esc(item.display_name ? item.display_name+' · '+item.email : item.email),esc(item.reason || '—'),esc(titleCase(item.status)),
+        item.status==='open' ? `<button type="button" class="text-btn" data-deletion="${item.id}" data-action="approved">Approve and suspend</button> <button type="button" class="text-btn" data-deletion="${item.id}" data-action="declined">Decline</button>` : esc(date(item.handled_at))
+      ]),'No deletion requests.')) +
+        section('Audit log',log.error ? missing : adminTable(['When','Source','Action','By','Target','Note'],log.data.map(item=>[
+          esc(date(item.created_at)),esc(titleCase(item.source)),esc(actionLabels[item.action] || titleCase(String(item.action).replaceAll('_',' '))),esc(item.actor || 'System'),esc(item.target || '—'),esc(auditNote(item.note))
+        ]),'No activity recorded yet.'));
+    } else if (view === 'team') {
+      const email = esc((query.get('email') || '').slice(0,254));
+      content = section('Roles and permissions',adminTable(['Role','Access'],[
+        ['Super admin','Marketplace administration, reports, demo data and reviewer access'],
+        ['Listing reviewer','Review and manage listing submissions'],
+        ['Member','Manage their own profile, listings and enquiries']
+      ],'')) + section('Super admins',`<p>Super admins have full access. The last super admin cannot be removed. Every change is recorded in the audit log.</p>
+        <form id="market-superadmin"><label>Verified account email<input type="email" name="email" autocomplete="off" required></label>
+        <div class="market-actions"><button class="btn" value="grant">Make super admin</button><button class="outline" value="revoke">Remove super admin</button></div></form>`) +
+      section('Listing reviewer access',`<form id="market-reviewer"><label>Verified team member email<input type="email" name="email" autocomplete="off" value="${email}" required></label><div class="market-actions"><button class="btn" value="grant">Grant Listing Reviewer</button><button class="outline" value="revoke">Revoke Listing Reviewer</button></div></form>`);
+    } else {
+      content = section('Demo data',`<p>Install restores sample container listings and directory profiles to the website. Remove withdraws them from the website and keeps them available to reinstall.</p>
+        <div class="market-actions"><button class="btn" type="button" data-demo-visibility="show">Install Demo Data</button><button class="outline" type="button" data-demo-visibility="hide">Remove Demo Data</button></div>`) +
+        section('Website pages',adminTable(['Page','Preview'],[['Homepage','/'],['Container catalogue','/sea-containers/'],['Contact','/contact/'],['Terms and conditions','/terms/'],['Privacy policy','/privacy/']].map(([label,url])=>[label,`<a href="${url}">Open page ↗</a>`]),'') + '<p class="admin-notice">Page content is deployed from the site source.</p>');
+      content += await flagsPanel();
+    }
+
+    const sections = Object.fromEntries(adminViews().map(key=>[key,adminSections[key]]));
+    const directoryGroup = directoryChannels.find(([, ,key])=>key===query.get('group'));
+    const action = editId || query.has('new') ? '' : view === 'overview' ? '<a class="outline" href="/admin/?view=listings">Manage Listings</a>'
+      : view === 'listings' && superadmin ? '<a class="btn" href="/submit-listing/">Add Listing</a>'
+      : view === 'directory' || (view === 'demo' && directoryGroup)
+        ? `<a class="btn" href="${view==='directory'?adminHref('directory','&new=1'):adminHref('demo','&group='+directoryGroup[2]+'&new=1')}">Add Directory Listing</a>` : '';
+    return workspaceShell({area:'Marketplace admin',roleLabel:currentRole,base:'/admin/',view,sections,href:adminHref,content,action,
+      heading:editId ? (directoryGroup ? 'Edit ' + directoryGroup[0] + ' Profile' : 'Edit Listing') : query.has('new') ? 'Add Directory Listing' : view==='demo' && directoryGroup ? directoryGroup[0] : sections[view]});
+  }
+
+  function activityTable(events) {
+    return adminTable(['Listing','Action','Date'],events.map(event=>[
+      esc(event.title),esc(titleCase(event.action)),esc(date(event.created_at))
+    ]),'No listing activity yet.');
+  }
+
+  async function renderPhoto(node, path) {
+    if (!path) return;
+    const result = await api.storage.from('listing-photos').createSignedUrl(path,300);
+    if (result.data?.signedUrl) {
+      node.src = result.data.signedUrl;
+      node.hidden = false;
+    }
+  }
+
+  async function marketPage() {
+    let request = api.from('market_listings').select('id,title,mode,size,price,city,state,demo,photo_path')
+      .eq('status','published').order('created_at',{ascending:false}).limit(100);
+    const mode = query.get('mode');
+    if (modes.includes(mode)) request = request.eq('mode',mode);
+    const records = await unwrap(request);
+    return `<div class="market-actions"><a class="outline" href="/market/">All Listings</a>${modes.map(value=>`<a class="outline" href="/market/?mode=${encodeURIComponent(value)}">${value}</a>`).join('')}${user ? '<a class="btn" href="/account/">My Account</a>' : '<a class="btn" href="/account/">Join or Sign In</a>'}</div>
+      <div class="market-list">${records.map(record=>`<article class="market-panel"><img class="market-photo" data-path="${esc(record.photo_path)}" alt="Photo for ${esc(record.title)}" hidden>
+      <h2>${esc(record.title)}</h2><p>${esc(record.mode)} · ${esc(record.city)}, ${esc(record.state)}${record.demo ? ' · Demo' : ''}</p>
+      <p><strong>${money.format(record.price)}</strong>${record.mode==='Hire' ? ' per week' : record.mode==='Auction' ? ' opening bid' : ''}</p>
+      <a class="outline" href="${listingUrl(record.id)}">View Listing</a></article>`).join('') || '<p>No published listings in this category yet.</p>'}</div>`;
+  }
+
+  function publicListingGallery(row) {
+    const photos=listingPhotos(row);
+    if (!photos.length) return '';
+    return `<figure class="public-listing-gallery">
+      <img class="market-photo" data-path="${esc(photos[0].path)}" alt="${esc(photos[0].label || row.title)}" hidden>
+      <figcaption aria-live="polite">${esc(photos[0].label)}</figcaption>
+      ${photos.length>1?`<div class="public-listing-thumbs" aria-label="Listing photos">${photos.map((photo,index)=>
+        `<button class="outline" type="button" data-public-photo="${esc(photo.path)}" data-caption="${esc(photo.label)}" aria-pressed="${index===0}">
+          <img data-path="${esc(photo.path)}" alt="${esc(photo.label || 'Photo '+(index+1))}" hidden></button>`).join('')}</div>`:''}
+      </figure>`;
+  }
+
+  async function listingPage() {
+    if (!listingId) return section('Listing unavailable','<a href="/market/">Browse Marketplace</a>');
+    const row = await unwrap(api.from('market_listings').select('*').eq('id',listingId).maybeSingle());
+    if (!row) return section('Listing unavailable','<a href="/market/">Browse Marketplace</a>');
+    const seller = (await unwrap(api.rpc('public_seller',{p_id:row.id})))?.[0];
+    const enquire = row.status === 'published' && !row.demo && row.owner_id !== user?.id;
+    return `<div class="market-actions"><a class="outline" href="/market/">Browse Marketplace</a></div>` +
+      section(esc(row.title),`<p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}${row.demo ? ' · Demo' : ''}</p>
+      ${publicListingGallery(row)}
+      <p><strong>${money.format(row.price)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}</p>
+      ${row.mode === 'Auction' ? `<p>Opens ${esc(date(row.starts_at))} · Closes ${esc(date(row.closes_at))} (device time). Live bidding is pending launch.</p>` : ''}
+      <p>${esc(row.size)} · ${esc(row.kind)}</p><p class="market-note">${esc(row.description)}</p>
+      <h3>Inspection and Pickup</h3><p class="market-note">${esc(row.pickup)}</p>`) +
+      (seller ? section('Seller Details',`<p><strong>${esc(seller.display_name)}</strong> · ${esc(seller.seller_type)}</p>${seller.mobile ? `<a href="tel:${esc(seller.mobile)}">Call ${esc(seller.mobile)}</a>` : ''}`) : '') +
+      (enquire ? section('Contact Seller',user ? '<form id="market-enquiry"><label>Your message<textarea name="body" minlength="5" maxlength="3000" required rows="4"></textarea></label><button class="btn">Send Enquiry</button></form>' : signIn()) : '');
+  }
+
+  async function requestPage() {
+    const channel = channels.includes(query.get('channel')) ? query.get('channel') : channels[0];
+    const group = quoteGroups[channel];
+    let provider = null;
+    if (group && query.get('provider')) {
+      const {data} = await catalogueRecords();
+      if (data) window.marketDemo.apply(data);
+      provider = window.marketDemo.all(group).find(record=>record.id===query.get('provider') && record.live && !record.hidden) || null;
+    }
+    const quoteFields = group ? `<div class="market-form-grid">
+      <label>Container size<select name="containerSize"><option value="">Select if known</option>${options(['10 ft','20 ft','40 ft','Other'])}</select></label>
+      <label>Quantity<input name="quantity" inputmode="numeric" maxlength="3" pattern="[0-9]{1,3}" placeholder="e.g. 1"></label>
+      <label>From <small>Optional</small><input name="origin" maxlength="200" placeholder="Suburb, port or depot"></label>
+      <label>To <small>Optional</small><input name="destination" maxlength="200" placeholder="Suburb, port or depot"></label>
+      <label>Needed by <small>Optional</small><input type="date" name="requiredBy"></label></div>` : '';
+    const intro = provider ? `<p>Request a quote from <strong>${esc(provider.name)}</strong>.</p>`
+      : group ? '<p>You have not chosen a provider. Our team will review your request and pass it to a suitable provider.</p>' : '';
+    return signedInPanel() + section(group ? 'Request a Quote' : 'Contact Container Junction',`<form id="market-request">
+      <label>Service<select name="channel">${options([channel,...channels.filter(item=>item!==channel)])}</select></label>
+      ${provider ? `<input type="hidden" name="provider" value="${esc(provider.id)}">` : ''}
+      ${intro}${quoteFields}
+      <label>Listing or lot reference <small>Optional</small><input name="reference" maxlength="120" value="${esc(query.get('lot') || '')}"></label>
+      <label>Tell us what you need<textarea name="body" minlength="5" maxlength="2800" rows="5" required></textarea></label>
+      ${group ? `<label><input type="checkbox" name="share"> Share my phone number and email with ${provider ? esc(provider.name) : 'the provider who receives this request'}</label>
+      <p class="market-note">Leave this unticked to keep your contact details private. Replies stay in your Container Junction account.</p>` : ''}
+      <p>Your request is saved in your Container Junction account. Follow replies under Enquiries.</p>
+      <button class="btn">Send Request</button></form>`);
+  }
+
+  async function start() {
+    user = (await api.auth.getSession()).data.session?.user;
+    role = user ? await unwrap(api.rpc('market_role')) : null;
+    if (page === 'account' && isStaff() && !resetRequested) {
+      location.replace('/admin/');
+      return;
+    }
+    profile = user ? await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle()) : null;
+    const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage};
+    root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && ['account','submit','admin','request'].includes(page) ? signIn() : await choices[page]();
+    root.removeAttribute('aria-busy');
+    for (const node of root.querySelectorAll('[data-path]')) renderPhoto(node,node.dataset.path);
+    for(const form of root.querySelectorAll('.record-editor-form')) {
+      form.addEventListener('invalid',event=>{
+        for(let item=event.target.closest('details');item;item=item.parentElement.closest('details')) item.open=true;
+      },true);
+    }
+    for(const gallery of root.querySelectorAll('.public-listing-gallery')) {
+      gallery.addEventListener('click',event=>{
+        const active=event.target.closest('[data-public-photo]');
+        if(!active) return;
+        const image=gallery.querySelector('.market-photo');
+        const thumbnail=active.querySelector('img');
+        if(thumbnail.hidden) return;
+        image.src=thumbnail.src;
+        image.alt=thumbnail.alt;
+        gallery.querySelector('figcaption').textContent=active.dataset.caption;
+        gallery.querySelectorAll('button').forEach(button=>button.setAttribute('aria-pressed',String(button===active)));
+      });
+    }
+    if (profile) {
+      const form = root.querySelector('#market-profile');
+      if (form) {
+        form.elements.seller_type.value = profile.seller_type;
+        form.elements.state.value = profile.state || '';
+      }
+    }
+    if (user) syncContact();
+    bind('#market-login','submit',async form=>{
+      const email = form.elements.email.value.trim();
+      if (forgotPassword) {
+        await unwrap(api.auth.resetPasswordForEmail(email,{redirectTo:recoveryUrl}));
+        setStatus('If your account exists, check your email for the password reset link.');
+        return;
+      }
+      const password = form.elements.password.value;
+      if (signup) {
+        const first_name = form.elements.firstName.value.trim();
+        const last_name = form.elements.lastName.value.trim();
+        if (!first_name || !last_name) throw new Error('Enter your first and last name.');
+        const result = await unwrap(api.auth.signUp({email,password,options:{
+          emailRedirectTo:verificationUrl,
+          data:{first_name,last_name,name:first_name + ' ' + last_name}
+        }}));
+        if (!result.session) {
+          setStatus('Check your email to confirm your account. If you already have an account, sign in or reset your password.');
+          return;
+        }
+      } else {
+        await unwrap(api.auth.signInWithPassword({email,password}));
+      }
+      await finishSignIn();
+    });
+    bind('#market-reset','submit',async form=>{
+      await unwrap(api.auth.updateUser({password:form.elements.password.value}));
+      await finishSignIn();
+    });
+    bind('[data-sign-out]','click',async ()=>{await unwrap(api.auth.signOut());location.reload();});
+    bind('#market-profile','submit',async form=>{
+      const values = formData(form);
+      const mobile = values.mobile.trim().replace(/[\s()-]/g,'').replace(/^04/,'+614');
+      if (mobile && !/^\+[1-9][0-9]{7,14}$/.test(mobile)) throw new Error('Enter a mobile in international format, such as +61412345678.');
+      if (values.show_mobile && !mobile) throw new Error('Enter a mobile number before displaying it on your listings.');
+      await unwrap(api.from('profiles').upsert({
+        id:user.id,display_name:values.display_name.trim(),seller_type:values.seller_type,
+        mobile:mobile || null,show_mobile:Boolean(values.show_mobile),city:values.city.trim() || null,state:values.state || null,postcode:values.postcode.trim() || null
+      }));
+      profile = await unwrap(api.from('profiles').select('*').eq('id',user.id).single());
+      if (page === 'submit') location.reload();
+      setStatus('Seller profile saved.');
+      await crmSync;
+      syncContact();
+    });
+    bind('#market-enquiry','submit',async form=>{
+      await unwrap(api.rpc('send_market_enquiry',{p_listing:listingId,p_channel:'Seller',p_body:form.elements.body.value}));
+      form.reset();
+      setStatus('Your enquiry is in the seller’s Container Junction inbox.');
+    });
+    bind('#market-request','submit',async form=>{
+      const details = formData(form);
+      const group = quoteGroups[details.channel];
+      const reference = details.reference.trim();
+      if (!group) {
+        const body = (reference ? 'Reference: ' + reference + '\n\n' : '') + details.body.trim();
+        await unwrap(api.rpc('send_market_enquiry',{p_listing:null,p_channel:details.channel,p_body:body}));
+        form.reset();
+        setStatus('Your message is in the Container Junction inbox. We will reply in your account or by email.');
+        return;
+      }
+      const extra = {};
+      for (const key of ['containerSize','quantity','origin','destination','requiredBy']) if (details[key]?.trim()) extra[key] = details[key].trim();
+      if (reference) extra.notes = 'Reference: ' + reference;
+      await unwrap(api.rpc('send_directory_quote',{
+        p_group:group,p_provider_id:details.provider || null,p_body:details.body.trim(),
+        p_details:Object.keys(extra).length ? extra : null,p_share_contact:form.elements.share?.checked === true
+      }));
+      form.reset();
+      setStatus('Your quote request has been saved. Replies will appear under Enquiries in your account.');
+    });
+    root.querySelector('#market-request [name="channel"]')?.addEventListener('change',event=>{
+      location.assign('/market/request/?channel=' + encodeURIComponent(event.target.value));
+    });
+    for (const node of root.querySelectorAll('[data-reply]')) bind(`[data-reply="${node.dataset.reply}"]`,'submit',async form=>{
+      const id = form.dataset.reply;
+      await unwrap(api.rpc('reply_to_market_enquiry',{p_id:id,p_body:form.elements.body.value}));
+      await start();
+      const thread = root.querySelector(`[data-reply="${id}"]`);
+      if (thread) thread.closest('details').open = true;
+      setStatus('Reply sent in the marketplace inbox.');
+    });
+    for (const node of root.querySelectorAll('[data-review]')) bind(`[data-review="${node.dataset.review}"]`,'submit',async (form,event)=>{
+      await unwrap(api.rpc('review_listing',{p_id:form.dataset.review,p_action:event.submitter?.value,p_note:form.elements.note.value.trim()}));
+      await start();
+      setStatus('Listing review saved.');
+    });
+    for (const node of root.querySelectorAll('[data-archive]')) bind(`[data-archive="${node.dataset.archive}"]`,'click',async button=>{
+      if (!confirm('Archive this listing? It will no longer be public.')) return;
+      await unwrap(api.rpc('review_listing',{p_id:button.dataset.archive,p_action:'archived'}));
+      await start();
+      setStatus('Listing archived.');
+    });
+    for (const action of ['show','hide']) bind(`[data-demo-visibility="${action}"]`,'click',async ()=>{
+      if (action==='hide' && !confirm('Remove the sample listings and directory profiles from the website? You can restore them using Install Demo Data.')) return;
+      await unwrap(api.rpc('set_marketplace_demo_enabled',{p_enabled:action==='show'}));
+      await start();
+      setStatus(action==='hide'?'Demo listings and profiles removed from the website.':'Demo listings and profiles installed.');
+    });
+    for (const picker of root.querySelectorAll('[data-directory-choice]')) {
+      picker.addEventListener('change',()=>{
+        picker.querySelector('[data-choice-count]').textContent=picker.querySelectorAll('input:checked').length+' selected';
+      });
+    }
+    for (const form of root.querySelectorAll('[data-catalogue-content]')) {
+      const gallery = form.querySelector('[data-directory-gallery]');
+      const saveGallery = gallery && bindPhotoEditor(gallery);
+      bind(`[data-catalogue-content="${form.dataset.catalogueContent}"]`,'submit',async (element,event)=>{
+        const content = Object.fromEntries([...element.querySelectorAll('[data-content-field]')]
+          .filter(field=>!field.hasAttribute('data-inherited') || field.value!==(field.tagName==='SELECT'?[...field.options].find(option=>option.defaultSelected)?.value:field.defaultValue))
+          .map(field=>[field.name,field.value.trim()]).filter(([,value])=>value));
+        if(gallery) {
+          const current = window.marketDemo.all(element.dataset.group).find(row=>row.id===element.dataset.catalogueContent);
+          for(const picker of element.querySelectorAll('[data-directory-choice]')) {
+            const boxes = [...picker.querySelectorAll('input')];
+            const key=picker.dataset.directoryChoice;
+            if(boxes.some(box=>box.checked!==box.defaultChecked)) content[key]=JSON.stringify(boxes.filter(box=>box.checked).map(box=>box.value));
+            else if(Object.hasOwn(current.content || {},key)) content[key]=current.content[key];
+          }
+          const photos=await saveGallery();
+          if(photos!==null) content.gallery=photos;
+          else if(Object.hasOwn(current.content || {},'gallery')) content.gallery=current.content.gallery;
+        }
+        const payload = {p_group:element.dataset.group,p_id:element.dataset.catalogueContent,p_content:content};
+        if (page==='admin') {
+          const fields = element.elements;
+          await unwrap(api.rpc('save_catalogue_page',{
+            ...payload,p_label:fields.label.value.trim(),p_hidden:event.submitter?.value==='publish'?false:fields.hidden.checked,
+            p_price:fields.price ? Number(fields.price.value) : null,p_featured:fields.featured?.checked ?? null
+          }));
+        } else {
+          await unwrap(api.rpc('submit_directory_profile_changes',{...payload,p_name:element.elements.label.value.trim()}));
+        }
+        await start();
+        setStatus(page==='account'?'Profile submitted for review.':'Listing changes saved.');
+      });
+    }
+    for (const form of root.querySelectorAll('[data-directory-owner]')) bind(`[data-directory-owner="${form.dataset.directoryOwner}"]`,'submit',async element=>{
+      await unwrap(api.rpc('assign_directory_profile',{p_group:element.dataset.group,p_id:element.dataset.directoryOwner,p_email:element.elements.email.value.trim()}));
+      setStatus('Member editing access updated.');
+    });
+    const fullListingForm = root.querySelector('#market-edit-page');
+    if (fullListingForm) {
+      configureListingFields(fullListingForm);
+      fullListingForm.elements.mode.addEventListener('change',()=>configureListingFields(fullListingForm));
+      const saveGallery=bindPhotoEditor(fullListingForm.querySelector('[data-directory-gallery]'));
+      bind('#market-edit-page','submit',(form,event)=>saveListing(form,event,saveGallery,form.dataset.create==='true'));
+    }
+    const directoryForm = root.querySelector('#market-directory-create');
+    if(directoryForm) {
+      const saveGallery=bindPhotoEditor(directoryForm.querySelector('[data-directory-gallery]'));
+      bind('#market-directory-create','submit',async (form,event)=>{
+        const fields=form.elements;
+        const group=form.dataset.group;
+        const content=Object.fromEntries([...form.querySelectorAll('[data-content-field]')].map(field=>[field.name,field.value.trim()]).filter(([,value])=>value));
+        for(const picker of form.querySelectorAll('[data-directory-choice]')) {
+          content[picker.dataset.directoryChoice]=JSON.stringify([...picker.querySelectorAll('input:checked')].map(box=>box.value));
+        }
+        if(content.services==='[]') throw new Error('Select at least one service.');
+        content.gallery=await saveGallery() || '[]';
+        const id=await unwrap(api.rpc('create_directory_profile',{
+          p_group:group,p_name:fields.label.value,p_town:fields.town.value,p_state:fields.state.value,p_content:content,
+          p_featured:fields.featured?.checked ?? false,p_publish:event.submitter?.value==='publish'
+        }));
+        location.assign(recordEditHref(page==='account'?'/account/':'/admin/','directory',id,group));
+      });
+    }
+    for (const node of root.querySelectorAll('[data-enquiry-status]')) {
+      bind(`[data-enquiry-status="${node.dataset.enquiryStatus}"][data-status="${node.dataset.status}"]`,'click',async button=>{
+        await unwrap(api.rpc('set_enquiry_status',{p_id:button.dataset.enquiryStatus,p_status:button.dataset.status}));
+        await start();
+        setStatus(button.dataset.status==='closed' ? 'Request closed.' : 'Marked as read.');
+      });
+    }
+    for (const node of root.querySelectorAll('[data-open-inbox]')) {
+      bind(`[data-open-inbox="${node.dataset.openInbox}"][data-id="${node.dataset.id}"]`,'click',async button=>{
+        await showInboxItem(button.dataset.openInbox,button.dataset.id);
+      });
+    }
+    for (const node of root.querySelectorAll('[data-retry-notification]')) {
+      bind(`[data-retry-notification="${node.dataset.retryNotification}"]`,'click',async button=>{
+        await unwrap(api.rpc('retry_notification',{p_id:Number(button.dataset.retryNotification)}));
+        await start();
+        setStatus('Notification queued to retry.');
+      });
+    }
+    for (const node of root.querySelectorAll('[data-flag]')) {
+      bind(`[data-flag="${node.dataset.flag}"]`,'click',async button=>{
+        const enable = button.dataset.enabled === 'true';
+        if (!confirm((enable ? 'Turn on ' : 'Turn off ') + button.dataset.flag.replaceAll('_',' ') + '?')) return;
+        await unwrap(api.rpc('set_feature_flag',{p_name:button.dataset.flag,p_enabled:enable}));
+        await start();
+        setStatus('Switch updated.');
+      });
+    }
+    for (const node of root.querySelectorAll('[data-withdraw]')) bind(`[data-withdraw="${node.dataset.withdraw}"]`,'click',async button=>{
+      if (!confirm('Withdraw this listing? It will no longer be public. You can relist it as a draft later.')) return;
+      await unwrap(api.rpc('withdraw_listing',{p_id:button.dataset.withdraw}));
+      await start();
+      setStatus('Listing withdrawn.');
+    });
+    for (const node of root.querySelectorAll('[data-relist]')) bind(`[data-relist="${node.dataset.relist}"]`,'click',async button=>{
+      await unwrap(api.rpc('relist_listing',{p_id:button.dataset.relist}));
+      await start();
+      setStatus('Listing moved back to drafts. Edit it and submit for review.');
+    });
+    bind('#market-password-change','submit',async form=>{
+      if (form.elements.password.value !== form.elements.confirm.value) throw new Error('The two passwords do not match.');
+      await unwrap(api.auth.updateUser({password:form.elements.password.value}));
+      form.reset();
+      setStatus('Password changed.');
+    });
+    bind('[data-sign-out-everywhere]','click',async ()=>{
+      await unwrap(api.auth.signOut({scope:'global'}));
+      location.reload();
+    });
+    bind('#market-export','click',async ()=>{
+      const data = await unwrap(api.rpc('export_my_data'));
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+      link.href = url; link.download = 'container-junction-my-data.json';
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      setStatus('Your data file has been downloaded.');
+    });
+    bind('#market-delete-request','submit',async form=>{
+      if (!confirm('Ask us to delete your account? Our team will review the request.')) return;
+      await unwrap(api.rpc('request_account_deletion',{p_reason:form.elements.reason.value.trim()}));
+      await start();
+      setStatus('Deletion request sent.');
+    });
+    for (const node of root.querySelectorAll('[data-suspend]')) bind(`[data-suspend="${node.dataset.suspend}"]`,'click',async button=>{
+      const suspend = button.dataset.suspended === 'true';
+      const reason = suspend ? prompt('Reason for suspending this account (kept in the audit log):') : '';
+      if (suspend && reason === null) return;
+      await unwrap(api.rpc('set_user_suspended',{p_user:button.dataset.suspend,p_suspended:suspend,p_reason:reason||null}));
+      await start();
+      setStatus(suspend ? 'Account suspended.' : 'Account reactivated.');
+    });
+    for (const node of root.querySelectorAll('[data-deletion]')) bind(`[data-deletion="${node.dataset.deletion}"][data-action="${node.dataset.action}"]`,'click',async button=>{
+      if (!confirm(button.dataset.action==='approved' ? 'Approve and suspend this account? Erasing data stays a manual step.' : 'Decline this request?')) return;
+      await unwrap(api.rpc('handle_deletion_request',{p_id:Number(button.dataset.deletion),p_action:button.dataset.action}));
+      await start();
+      setStatus('Request updated.');
+    });
+    bind('#market-superadmin','submit',async (form,event)=>{
+      const grant = event.submitter?.value==='grant';
+      if (!confirm(grant ? 'Give this account full super admin access?' : 'Remove super admin access from this account?')) return;
+      await unwrap(api.rpc('set_super_admin',{p_email:form.elements.email.value,p_enable:grant}));
+      form.reset();
+      setStatus('Super admin access updated.');
+    });
+    bind('#market-reviewer','submit',async (form,event)=>{
+      await unwrap(api.rpc('set_listing_reviewer',{p_email:form.elements.email.value,p_enabled:event.submitter?.value==='grant'}));
+      form.reset();
+      setStatus('Reviewer access updated.');
+    });
+  }
+
+  start().catch(error => {
+    root.removeAttribute('aria-busy');
+    root.textContent = '';
+    setStatus(error.message || 'The marketplace could not load.',true);
+  });
+})();
