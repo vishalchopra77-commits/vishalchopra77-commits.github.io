@@ -94,7 +94,7 @@ const card = item => {
         <div class="auction-photo-dots" aria-label="Choose a photo">${auctionPhotos[item.id].map(([, label], index) => `<button type="button" data-gallery-index="${index}" aria-label="${label}" aria-pressed="${index === 0}"></button>`).join('')}</div>
       </div>
       <div class="auction-card-schedule"><p class="auction-card-start"><strong>Starts</strong> <time datetime="${item.startsAt}">${auctionTime(item, item.startsAt, true)}</time></p>${auctionClock(item)}</div>` : `<div class="photo p${item.image}"><span class="tag ${type}">${item.mode}</span></div>`}
-    <div class="card-body"><h3>${item.title}</h3><p class="card-meta">${item.city}, ${item.state} · ${item.condition}</p>
+    <div class="card-body"><h3>${item.title}</h3><p class="card-meta">${item.city}, ${item.state} · ${item.condition} · <span class="sample-label">Sample listing</span></p>
     ${item.mode === 'Auction' ? `<p class="auction-card-lot">Lot ${auctionLotNumber(item.id)}</p>` : ''}
     <p class="pricing">${priceText(item)} <small>${label}</small></p>
     ${item.mode === 'Auction'

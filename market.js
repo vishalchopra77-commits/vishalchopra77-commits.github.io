@@ -411,9 +411,9 @@
       } else {
         content = section('Directory profiles',adminTable(['Provider','Type','Location','Status','Actions'],profiles.map(([group,record])=>[
           `<span class="admin-record-name">${adminPhoto(record,group)}${esc(record.name)}</span>`,esc(directoryChannels.find(([,,key])=>key===group)?.[0] || group),esc(record.town+', '+record.state),
-          `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Awaiting review':'Published'}</span>`,
+          `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Awaiting review':'Published'}</span>${!record.hidden && record.pendingReview ? ' <span class="admin-pill" data-listing-status="pending">Changes awaiting review</span>' : ''}`,
           `<a href="${recordEditHref('/account/','directory',record.id,group)}">Edit profile</a>${record.hidden?'':` · <a href="${profilePublicUrl(group,record)}">View public page</a>`}`
-        ]),'You have no directory profiles yet. Choose Add Directory Profile to create one.')+'<p class="market-note">After you send a profile or a change, it stays hidden until our team approves it, usually within 1 business day.</p>');
+        ]),'You have no directory profiles yet. Choose Add Directory Profile to create one.')+'<p class="market-note">A new profile stays hidden until our team approves it, usually within 1 business day. Once it is published, it stays live while we review your changes.</p>');
       }
     } else {
       const listings = () => api.from('market_listings').select('id,title,mode,status,created_at,size,kind,condition,price,currency,country,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
@@ -878,8 +878,19 @@
     </article>`).join('')}</div>`;
   }
 
+  // The database returns the Storage paths of a deleted listing or user; the Storage API removes the files.
+  async function removeFiles(paths) {
+    const list = Array.isArray(paths) ? paths.filter(Boolean) : [];
+    for (let index = 0; index < list.length; index += 100) {
+      const {error} = await api.storage.from('listing-photos').remove(list.slice(index,index+100));
+      if (error) { setStatus('Deleted, but some photo files could not be removed: '+error.message,true); return; }
+    }
+  }
+
   async function catalogueRecords() {
-    const result = await api.rpc('market_catalogue_records');
+    // Editors (owners and admins) read their own unapproved version too; public pages never do.
+    let result = await api.rpc('market_catalogue_editor_records');
+    if (result.error?.code === 'PGRST202') result = await api.rpc('market_catalogue_records');
     return result.error?.code === 'PGRST202' ? {...await api.rpc('market_demo_display'),legacy:true} : result;
   }
 
@@ -919,7 +930,7 @@
         ${group || record.photo_path ? adminPhoto(record,group) : ''}
         <div><h2>${esc(name)}</h2><p>${esc([record.city || record.town,record.state].filter(Boolean).join(', '))}</p></div>
         <div class="record-editor-meta">
-          <span class="admin-pill">${group ? (record.hidden?'Hidden':'Published') : esc(titleCase(record.status))}</span>
+          <span class="admin-pill">${group ? (record.hidden?'Hidden':'Published') : esc(titleCase(record.status))}</span>${group && record.pendingReview ? '<span class="admin-pill" data-listing-status="pending">Changes awaiting review</span>' : ''}
           ${publicUrl ? `<a class="outline" href="${publicUrl}" target="_blank" rel="noopener">Preview website ↗</a>` : ''}
         </div>
       </div></div>`;
@@ -1216,11 +1227,14 @@
         <label>Verified member email<input name="email" type="email" autocomplete="off"></label>
         <p>To remove editing access, leave the email blank.</p><button class="outline">Update Member Access</button>
       </form>`,false);
-    return `<div class="record-editor">${editorHeader(record,group,back,record.hidden?'':profilePublicUrl(group,record))}
+    const pendingPanel = !member && !listing && record.pendingReview ? `<div class="admin-notice" data-pending-review><strong>The owner sent changes for review.</strong> The website still shows the approved version. The form below shows the proposed version.
+      <div class="record-editor-actions"><button type="button" class="btn" data-review-profile="approve" data-group="${esc(group)}" data-id="${esc(record.id)}">Approve changes</button>
+      <button type="button" class="outline" data-review-profile="discard" data-group="${esc(group)}" data-id="${esc(record.id)}">Discard changes</button></div></div>` : '';
+    return `<div class="record-editor">${editorHeader(record,group,back,record.hidden?'':profilePublicUrl(group,record))}${pendingPanel}
       <form class="record-editor-form" data-catalogue-content="${esc(record.id)}" data-group="${esc(group)}">
         ${settings}${catalogueContentFields(record,group)}${listing?storefrontFacts(record,group):directoryFields(record,group)+photoEditor(window.marketDemo.directoryGallery(group,record),group)+storefrontFacts(record,group)}
         <div class="record-editor-actions"><button class="btn">${member?'Submit for Review':'Save All Changes'}</button>${!member&&!listing&&record.hidden?'<button class="outline" value="publish">Publish Profile</button>':''}
-        ${member?'<span>The profile is hidden until an admin approves your changes.</span>':''}</div>
+        ${member?`<span>${record.hidden?'The profile is hidden until an admin approves it.':'Your published profile stays live while an admin reviews your changes.'}</span>`:''}</div>
       </form>${access}</div>`;
   }
 
@@ -1623,6 +1637,9 @@
           section(`Directory profiles · ${userDirectory.length}`,adminTable(['Profile','Type','Status','Actions'],userDirectory.map(item=>[
             esc(nameOf(item)),esc(directoryNames[item.group_name] || item.group_name),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'}</span>`,
             `<a href="${recordEditHref('/admin/','demo',item.record_id,item.group_name)}">Edit profile</a>`]),'No directory profiles are linked to this user.')) +
+          (locked ? '' : section(account.suspended?'Account suspended':'Suspend this user',
+            `<p class="admin-sub">${account.suspended ? 'This account cannot sign in, and its published listings and directory profiles are offline. Reactivating restores exactly what was taken offline.' : 'Blocks sign-in and takes their published listings and directory profiles offline. Nothing is deleted, and reactivating restores it all.'}</p>
+            <button type="button" class="outline" data-suspend="${esc(account.id)}" data-suspended="${account.suspended?'false':'true'}">${account.suspended?'Reactivate account':'Suspend account'}</button>`)) +
           section('Delete this user',locked ? `<p class="admin-sub">${account.id===user.id ? 'You cannot delete your own account.' : 'Remove this account\'s admin or reviewer access before deleting it.'}</p>` :
             `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} real listing${userListings.length===1?'':'s'} (sample listings are unlinked, not deleted), plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>
             <button type="button" class="outline danger" data-delete-user="${esc(account.id)}" data-name="${esc(title)}" data-listings="${userListings.length}">Delete user and listings</button>`);
@@ -1708,7 +1725,7 @@
           `<span class="admin-record-name">${adminPhoto(record,group)}<span><strong>${name}</strong>${sub}</span></span>`,
           esc((record.city || record.town) + ', ' + record.state),
           listing ? money.format(record.price) : chips(record.services),
-          `<span class="admin-pill" data-listing-status="${record.hidden?'hidden':'published'}">${record.hidden?'Hidden':'Published'}</span>${record.featured?' <span class="admin-pill admin-pill-featured">★ Featured</span>':''}`,view+edit
+          `<span class="admin-pill" data-listing-status="${record.hidden?'hidden':'published'}">${record.hidden?'Hidden':'Published'}</span>${record.pendingReview?' <span class="admin-pill" data-listing-status="pending">Changes pending</span>':''}${record.featured?' <span class="admin-pill admin-pill-featured">★ Featured</span>':''}`,view+edit
         ];
       });
       const groupUrl = adminHref('demo','&group='+group);
@@ -2210,9 +2227,16 @@
         else setStatus('Seller account saved.');
       } catch (error) { setStatus(error.message || 'Could not change the seller account.',true); }
     });
+    for (const node of root.querySelectorAll('[data-review-profile]')) bind(`[data-review-profile="${node.dataset.reviewProfile}"]`,'click',async button=>{
+      const approve = button.dataset.reviewProfile === 'approve';
+      if (!approve && !confirm('Discard the proposed changes? The owner keeps the approved version.')) return;
+      await unwrap(api.rpc('review_profile_changes',{p_group:button.dataset.group,p_id:button.dataset.id,p_approve:approve}));
+      await start();
+      setStatus(approve ? 'Changes approved and published.' : 'Changes discarded.');
+    });
     for (const node of root.querySelectorAll('[data-delete-listing]')) bind(`[data-delete-listing="${node.dataset.deleteListing}"]`,'click',async button=>{
       if (!typedConfirm(`Delete the listing "${button.dataset.title}"? Enquiries about it are deleted too.`)) return;
-      await unwrap(api.rpc('admin_delete_listing',{p_id:button.dataset.deleteListing,p_reason:'Deleted from admin'}));
+      await removeFiles(await unwrap(api.rpc('admin_delete_listing',{p_id:button.dataset.deleteListing,p_reason:'Deleted from admin'})));
       if (button.dataset.after) { location.assign(button.dataset.after); return; }
       await start();
       setStatus('Listing deleted.');
@@ -2220,7 +2244,7 @@
     for (const node of root.querySelectorAll('[data-delete-user]')) bind(`[data-delete-user="${node.dataset.deleteUser}"]`,'click',async button=>{
       const extra = button.dataset.listings ? ` and their ${button.dataset.listings} listing${button.dataset.listings==='1'?'':'s'}` : ' and all their listings';
       if (!typedConfirm(`Delete ${button.dataset.name}${extra}? Enquiries they sent are deleted too.`)) return;
-      await unwrap(api.rpc('admin_delete_user',{p_id:button.dataset.deleteUser,p_reason:'Deleted from admin'}));
+      await removeFiles(await unwrap(api.rpc('admin_delete_user',{p_id:button.dataset.deleteUser,p_reason:'Deleted from admin'})));
       if (query.get('user')) { location.assign(adminHref('members')); return; }
       await start();
       setStatus('User and listings deleted.');
