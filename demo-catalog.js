@@ -219,6 +219,7 @@ const brokers = [
       index + 7, ['First view', 'Second view'].map((angle, view) => [`specialty-photo specialty-photo-${index * 2 + view}`, `${angle} of the ${type}`])
     ]))
   };
+  const basePhotos = Object.fromEntries(Object.entries(auctionPhotos).map(([id,photos])=>[id,photos.map(photo=>[...photo])]));
   const auctionLotNumber = id => ({2: 'SCM-0042', 5: 'SCM-0056'}[id] || `CJ-${String(id).padStart(4, '0')}`);
   const brokerPhotos = [
     'Container berths and cranes at an Australian port',
@@ -321,8 +322,10 @@ const brokers = [
     return {
       ...lot,
       type:item.content?.kind || lot.type,
+      activity:{views:Number(item.content?.views ?? lot.activity.views),watchers:Number(item.content?.watchers ?? lot.activity.watchers)},
       finish:item.content?.colour || lot.finish,
       increment:Number(item.content?.increment) || lot.increment,
+      steps:item.content?.bidCount!==undefined ? Array.from({length:Number(item.content.bidCount)},(_,index)=>index*(Number(item.content?.increment) || lot.increment)) : lot.steps,
       seller:{...lot.seller,...(item.content?.sellerType ? {type:item.content.sellerType} : {}),...(item.content?.sellerLocation ? {location:item.content.sellerLocation} : {}),...(item.content?.sellerAbout ? {about:item.content.sellerAbout} : {})},
       reserve:{...lot.reserve,...(item.content?.reserveAmount ? {status:lot.reserve.status==='No reserve'?'Reserve not met':lot.reserve.status,disclosedAmount:Number(item.content.reserveAmount)} : {}),...(item.content?.reserveStatus ? {status:item.content.reserveStatus} : {})},
       specs:specsOf(item.content),
@@ -389,6 +392,14 @@ const brokers = [
   function apply(changes) {
     overrides.clear();
     for (const row of changes) overrides.set(row.group_name + ':' + row.record_id, row);
+    for (const id of Object.keys(auctionPhotos)) {
+      const content = overrides.get('listings:'+id)?.provider_details?.content || {};
+      let labels = [];
+      try { labels = JSON.parse(content.photoLabels || '[]'); } catch { labels = []; }
+      const photos = basePhotos[id].map(([style,label],index)=>[style,labels[index] || label]);
+      const cover = Number(content.coverPhoto) - 1;
+      auctionPhotos[id] = cover > 0 && cover < photos.length ? [photos[cover],...photos.filter((_,index)=>index!==cover)] : photos;
+    }
   }
   function all(group) {
     const additions = [...overrides.values()].filter(row => row.group_name === group && row.provider_details?.town && !records[group].some(record=>String(record.id)===row.record_id)).map(row => {
@@ -413,6 +424,7 @@ const brokers = [
           ...(content.size ? {size:content.size.replace(/ ?ft$/,'')} : {}),
           ...Object.fromEntries(['condition','city','state'].filter(key=>content[key]).map(key=>[key,content[key]])),
           ...(content.sellerName ? {sellerName:content.sellerName} : {}),
+          ...(content.coverImage ? {image:Number(content.coverImage)} : {}),
           ...(content.startsAt ? {startsAt:content.startsAt+':00+08:00'} : {}),
           ...(content.closesAt ? {closesAt:content.closesAt+':00+08:00'} : {})
         } : {}),
@@ -431,5 +443,5 @@ const brokers = [
       };
     });
   }
-  window.marketDemo = {specRows, specChips, specsOf, all, apply, auctionInfo, fixedInfo, directoryInfo, directoryGallery, showDirectoryPhoto, auctionPhotos, auctionLotNumber, carrierAbout, carrierPhotos, brokerPhotos, inspectorPhotos, sampleReviews, brokerReviews, inspectorReviews, visible: group => all(group).filter(record => !record.hidden)};
+  window.marketDemo = {basePhotos, specRows, specChips, specsOf, all, apply, auctionInfo, fixedInfo, directoryInfo, directoryGallery, showDirectoryPhoto, auctionPhotos, auctionLotNumber, carrierAbout, carrierPhotos, brokerPhotos, inspectorPhotos, sampleReviews, brokerReviews, inspectorReviews, visible: group => all(group).filter(record => !record.hidden)};
 })();

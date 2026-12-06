@@ -594,6 +594,22 @@
       <span>${esc(label)}</span></li>`).join('')}</ul>`;
   }
 
+  // Sample photos are illustrative stock images: captions and the cover photo are editable.
+  function samplePhotosEditor(record,auction,stored) {
+    if (!auction) {
+      return `<div class="market-fields"><label>Cover photo<select name="coverImage" data-content-field${Object.hasOwn(stored,'coverImage')?'':' data-inherited'}>${[1,2,3,4].map(number=>`<option value="${number}"${number===Number(record.image)?' selected':''}>Photo ${number}</option>`).join('')}</select></label></div>
+        <ul class="editor-gallery"><li><span class="admin-thumb admin-thumb-stock p${record.image}" aria-hidden="true"></span><span>Current cover photo</span></li></ul>`;
+    }
+    let labels = [];
+    try { labels = JSON.parse(stored.photoLabels || '[]'); } catch { labels = []; }
+    const base = window.marketDemo.basePhotos[record.id];
+    const cover = Number(stored.coverPhoto) || 1;
+    return `<div class="market-fields"><label>Cover photo<select name="coverPhoto" data-content-field${Object.hasOwn(stored,'coverPhoto')?'':' data-inherited'}>${base.map((photo,index)=>`<option value="${index+1}"${index+1===cover?' selected':''}>Photo ${index+1}</option>`).join('')}</select></label></div>
+      <ul class="editor-gallery" data-photo-labels data-stored="${Object.hasOwn(stored,'photoLabels')?'1':'0'}">${base.map(([style,label],index)=>`<li>
+        <span class="admin-thumb ${style}" aria-hidden="true"></span>
+        <label>Caption for photo ${index+1}<input data-photo-label maxlength="160" value="${esc(labels[index] || label)}"></label></li>`).join('')}</ul>`;
+  }
+
   function storefrontFacts(record,group) {
     if (group==='listings') {
       const auction = record.mode==='Auction';
@@ -616,12 +632,13 @@
           <label>Closes (${esc(record.timeZone || 'Australia/Perth')})<input type="datetime-local" name="closesAt" data-content-field${Object.hasOwn(stored,'closesAt')?'':' data-inherited'} value="${esc(local(record.closesAt))}"></label>
           <label>Reserve status<select name="reserveStatus" data-content-field${Object.hasOwn(stored,'reserveStatus')?'':' data-inherited'}>${[...new Set(['Reserve not met','Reserve met','No reserve',info.reserve.status])].map(value=>`<option${value===info.reserve.status?' selected':''}>${esc(value)}</option>`).join('')}</select></label>
           <label>Published reserve (AUD)<input type="number" min="1" step="1" name="reserveAmount" data-content-field${Object.hasOwn(stored,'reserveAmount')?'':' data-inherited'} value="${info.reserve.disclosedAmount ?? ''}"></label></div>`+
-          comparisonFacts([['Sample views (example data)',info.activity.views],['Sample watchers (example data)',info.activity.watchers]])) +
-          editorAccordion('Bid history',adminTable(['Example bid','Amount'],info.steps.map((offset,index)=>[
-          String(index+1),money.format(record.price-offset)
-        ]),'No example bids.'));
+          `<div class="market-fields">
+          <label>Views shown<input type="number" min="0" max="100000" step="1" name="views" data-content-field${Object.hasOwn(stored,'views')?'':' data-inherited'} value="${info.activity.views}"></label>
+          <label>Watchers shown<input type="number" min="0" max="100000" step="1" name="watchers" data-content-field${Object.hasOwn(stored,'watchers')?'':' data-inherited'} value="${info.activity.watchers}"></label></div>`) +
+          editorAccordion('Bid history',`<div class="market-fields"><label>Example bids shown<select name="bidCount" data-content-field${Object.hasOwn(stored,'bidCount')?'':' data-inherited'}>${[0,1,2,3,4,5,6].map(count=>`<option value="${count}"${count===info.steps.length?' selected':''}>${count===0?'No bids yet':count+(count===1?' bid':' bids')}</option>`).join('')}</select></label></div>`+
+          adminTable(['Example bid','Amount'],info.steps.map((offset,index)=>[String(index+1),money.format(record.price-offset)]),'No example bids.'));
       }
-      return editorAccordion('Listing specifications',sampleSpecsEditor(record,info,auction)) + editorAccordion('Listing photos',galleryPreview(photos,group)) + extra;
+      return editorAccordion('Listing specifications',sampleSpecsEditor(record,info,auction)) + editorAccordion('Listing photos',samplePhotosEditor(record,auction,stored)) + extra;
     }
     if(record.live) return '';
     const info = window.marketDemo.directoryInfo(group,record);
@@ -851,10 +868,17 @@
         `<button class="btn">${member?'Send Changes for Review':'Save All Changes'}</button>`}
       ${member&&!creating?'<span>The listing is hidden while an admin reviews your changes.</span>':''}</div></form>`
       : section('Listing submitted','<p>You can edit this page again after it is published, or edit a draft if changes are requested.</p>');
-    const statusPanel = !member && row.id ? editorAccordion('Seller and status',comparisonFacts([['Seller',row.sellerName || 'Seller profile unavailable'],['Status',titleCase(row.status)],['Created',date(row.created_at)]]) +
-      (row.status==='pending' ? `<form data-review="${esc(row.id)}"><label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
-        <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form>`
-        : row.status==='published' ? `<p><button type="button" class="outline" data-archive="${esc(row.id)}">Archive listing</button></p>` : '')) : '';
+    const statusLabels = [['draft','Draft'],['pending','Awaiting review'],['changes_requested','Changes requested'],['published','Published'],['archived','Archived']];
+    const sellers = row.sellerOptions || [];
+    const sellerList = sellers.some(seller=>seller.id===row.owner_id) ? sellers : [{id:row.owner_id,display_name:row.sellerName || 'Current seller'},...sellers];
+    const statusPanel = !member && row.id ? editorAccordion('Seller and status',`<form data-listing-admin="${esc(row.id)}" data-status="${esc(row.status)}" data-owner="${esc(row.owner_id)}">
+      <div class="market-fields">
+        <label>Seller<select name="owner">${sellerList.map(seller=>`<option value="${esc(seller.id)}"${seller.id===row.owner_id?' selected':''}>${esc(seller.display_name)}</option>`).join('')}</select></label>
+        <label>Status<select name="status">${statusLabels.map(([value,label])=>`<option value="${value}"${value===row.status?' selected':''}>${label}</option>`).join('')}</select></label>
+      </div>
+      <label>Note for the seller <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
+      <p class="admin-sub">Created ${esc(date(row.created_at))}. Approve, request changes and archive keep working as before. Other status changes are recorded in the audit log.</p>
+      <div class="market-actions"><button class="btn">Apply Seller and Status</button></div></form>`) : '';
     return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${statusPanel}${body}</div>`;
   }
 
@@ -976,6 +1000,7 @@
       const row = uuidPattern.test(editId) ? await unwrap(api.from('market_listings').select('*')
         .eq('id',editId).eq('demo',false).maybeSingle()) : null;
       if (row) row.sellerName = (await unwrap(api.from('profiles').select('display_name').eq('id',row.owner_id).maybeSingle()))?.display_name || null;
+      if (row) row.sellerOptions = (await unwrap(api.from('profiles').select('id,display_name').order('display_name').limit(300)).catch(()=>[])) || [];
       content = row ? await listingContentForm(row) : section('Listing unavailable','<p>This listing could not be found.</p>');
     } else if (view === 'overview') {
       const listings = api.from('market_listings');
@@ -1492,6 +1517,23 @@
       await start();
       setStatus('Listing archived.');
     });
+    for (const node of root.querySelectorAll('[data-listing-admin]')) bind(`[data-listing-admin="${node.dataset.listingAdmin}"]`,'submit',async form=>{
+      const id = form.dataset.listingAdmin;
+      const {status,owner,note} = form.elements;
+      const statusChanged = status.value!==form.dataset.status;
+      const ownerChanged = owner.value!==form.dataset.owner;
+      if (!statusChanged && !ownerChanged) throw new Error('Choose a different seller or status first.');
+      const needsMigration = error => { throw /Could not find the function/i.test(error?.message || '') ? new Error('This change needs migration 016 applied to the database first.') : error; };
+      if (ownerChanged) await unwrap(api.rpc('admin_set_listing_owner',{p_id:id,p_owner:owner.value})).catch(needsMigration);
+      if (statusChanged) {
+        const from = form.dataset.status;
+        const review = from==='pending' && ['published','changes_requested'].includes(status.value) || from==='published' && status.value==='archived';
+        await unwrap(api.rpc(review?'review_listing':'admin_set_listing_status',review
+          ? {p_id:id,p_action:status.value,p_note:note.value.trim()} : {p_id:id,p_status:status.value,p_note:note.value.trim()})).catch(needsMigration);
+      }
+      await start();
+      setStatus('Listing updated.');
+    });
     for (const action of ['show','hide']) bind(`[data-demo-visibility="${action}"]`,'click',async ()=>{
       if (action==='hide' && !confirm('Remove the sample listings and directory profiles from the website? You can restore them using Install Demo Data.')) return;
       await unwrap(api.rpc('set_marketplace_demo_enabled',{p_enabled:action==='show'}));
@@ -1513,6 +1555,11 @@
         for (const fieldset of element.querySelectorAll('[data-listing-choice]')) {
           const picked = [...fieldset.querySelectorAll('input:checked')].map(box=>box.value);
           if (picked.length) content[fieldset.dataset.listingChoice] = JSON.stringify(picked);
+        }
+        const captions = element.querySelector('[data-photo-labels]');
+        if (captions) {
+          const inputs = [...captions.querySelectorAll('[data-photo-label]')];
+          if (captions.dataset.stored==='1' || inputs.some(input=>input.value!==input.defaultValue)) content.photoLabels = JSON.stringify(inputs.map(input=>input.value.trim()));
         }
         if(gallery) {
           const current = window.marketDemo.all(element.dataset.group).find(row=>row.id===element.dataset.catalogueContent);
