@@ -444,11 +444,12 @@
         record.hidden ? '—' : `<a href="${demoListingUrl(record)}">View listing ↗</a>`]),'');
       const table = records => adminTable(['Listing','Type','Status','Created','Action'],records.map(row=>[
         `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}`,
-        esc(date(row.created_at)),['draft','changes_requested'].includes(row.status)
+        esc(date(row.created_at)),(['draft','changes_requested'].includes(row.status)
           ? `<a href="/submit-listing/?id=${row.id}">Edit listing</a>` + (row.status==='changes_requested' ? ` <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>` : '')
           : row.status==='published' ? `<a href="${listingUrl(row.id)}">View listing ↗</a> <a href="${recordEditHref('/account/','listings',row.id)}">Edit page</a> <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
           : row.status==='pending' ? `<button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
           : row.status==='archived' ? `<button type="button" class="text-btn" data-relist="${row.id}">Relist as draft</button>` : '—'
+        ) + ` <button type="button" class="text-btn" data-duplicate-listing="${row.id}" data-owner="${esc(row.owner_id)}">Duplicate</button>`
       ]),'No listings to show.');
       if (editing) {
         content = rows.length ? await listingContentForm(rows[0],true) : section('Listing unavailable','<p>This listing is not available in your account.</p>');
@@ -883,6 +884,22 @@
     return `<div class="workspace-record-grid">${rows.map(([name,...details])=>`<article class="workspace-record-card">
       <h3>${name}</h3><dl>${details.map((value,index)=>`<div><dt>${headers[index+1]}</dt><dd>${value}</dd></div>`).join('')}</dl>
     </article>`).join('')}</div>`;
+  }
+
+  // Duplicate a listing (Etsy "Copy", eBay "Sell similar", Shopify "Duplicate"): the copy is always a draft.
+  // Photos are copied as new files so deleting one listing never removes the other's pictures.
+  async function duplicateListing(id) {
+    const created = await unwrap(api.rpc('duplicate_listing',{p_id:id}));
+    const copied = [];
+    for (const photo of created.photos || []) {
+      const extension = String(photo.path).split('.').pop();
+      if (!['jpg','png','webp'].includes(extension)) continue;
+      const path = `${user.id}/listings/${crypto.randomUUID()}.${extension}`;
+      const {error} = await api.storage.from('listing-photos').copy(photo.path,path);
+      if (!error) copied.push({path,label:photo.label || ''});
+    }
+    if (copied.length) await unwrap(api.rpc('set_duplicate_photos',{p_id:created.id,p_gallery:copied}));
+    return {id:created.id,photos:copied.length,total:(created.photos || []).length};
   }
 
   // The database returns the Storage paths of a deleted listing or user; the Storage API removes the files.
@@ -1340,7 +1357,7 @@
       ${creating?`<label class="record-editor-check"><input type="checkbox" name="authority"> I have authority to list this container and confirm the details are accurate.</label>`:''}
       <div class="record-editor-actions">${creating?
         '<button class="outline" value="draft">Save Draft</button><button class="btn" value="submit">Send for Review</button>':
-        `<button class="btn">${member?'Send Changes for Review':'Save All Changes'}</button>`}
+        `<button class="btn">${member?'Send Changes for Review':'Save All Changes'}</button><button type="button" class="outline" data-duplicate-listing="${esc(row.id)}" data-owner="${esc(row.owner_id)}">Duplicate listing</button>`}
       ${member&&!creating?`<span>${pending?'Your changes are awaiting review. The live listing is unchanged until they are approved.':'Your listing stays live while an admin reviews your changes.'}</span>`:''}</div></form>`
       : section('Listing submitted','<p>You can edit this page again after it is published, or edit a draft if changes are requested.</p>');
     const statusLabels = [['draft','Draft'],['pending','Awaiting review'],['changes_requested','Changes requested'],['published','Published'],['archived','Archived']];
@@ -1566,6 +1583,7 @@
         if (superadmin) links.push(row.owner_id===user.id && ['draft','changes_requested'].includes(row.status)
           ? `<a href="/submit-listing/?id=${row.id}">Continue listing</a>` : `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page</a>`);
         if (row.status==='published') links.push(`<button type="button" class="text-btn" data-archive="${row.id}">Archive</button>`);
+        if (superadmin) links.push(`<button type="button" class="text-btn" data-duplicate-listing="${row.id}" data-owner="${esc(row.owner_id)}">Duplicate</button>`);
         if (row.status==='pending') links.push(`<a href="${tabHref('review')}">Review</a>`);
         return links.join(' ');
       };
@@ -1586,7 +1604,7 @@
           <p class="admin-chips"><span>${esc(row.mode)}</span>${specs(row) ? specs(row).split(' · ').map(part=>`<span>${esc(part)}</span>`).join('') : ''}<span>${esc(row.city+', '+row.state)}</span></p></div></div>
           <p class="admin-sub">By ${sellerName(row)} · Submitted ${esc(date(row.created_at))}</p>
           ${row.description ? `<p class="admin-review-desc">${esc(row.description.length>220 ? row.description.slice(0,220)+'…' : row.description)}</p>` : ''}
-          <p class="admin-review-links"><a href="${listingUrl(row.id)}" target="_blank" rel="noopener">Open full listing ↗</a>${superadmin && !row.demo ? `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a>` : ''}</p>
+          <p class="admin-review-links"><a href="${listingUrl(row.id)}" target="_blank" rel="noopener">Open full listing ↗</a>${superadmin && !row.demo ? `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a><button type="button" class="text-btn" data-duplicate-listing="${row.id}" data-owner="${esc(row.owner_id)}">Duplicate</button>` : ''}</p>
           <form data-review="${row.id}">${reasonChecks()}<label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
           <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form>
         </article>`).join('')}</div>`;
@@ -2251,6 +2269,13 @@
         if (nameInput && nameInput.value !== name) { nameInput.value = name; nameInput.removeAttribute('data-inherited'); setStatus('Seller account saved. The seller name now matches; click Save All Changes to show it on the website.'); }
         else setStatus('Seller account saved.');
       } catch (error) { setStatus(error.message || 'Could not change the seller account.',true); }
+    });
+    for (const node of root.querySelectorAll('[data-duplicate-listing]')) bind(`[data-duplicate-listing="${node.dataset.duplicateListing}"]`,'click',async button=>{
+      setStatus('Creating a draft copy…');
+      const copy = await duplicateListing(button.dataset.duplicateListing);
+      const photoNote = copy.total ? (copy.photos===copy.total ? ` ${copy.photos} photo${copy.photos===1?'':'s'} copied.` : ` ${copy.photos} of ${copy.total} photos copied; add the rest by hand.`) : '';
+      try { sessionStorage.setItem('cj-flash',`Draft copy created.${photoNote} Change what is different, then ${page==='admin' && button.dataset.owner!==user.id ? 'save or publish it' : 'send it for review'}.`); } catch { /* storage unavailable */ }
+      location.assign(page==='admin' && button.dataset.owner!==user.id ? recordEditHref('/admin/','listings',copy.id) : `/submit-listing/?id=${copy.id}`);
     });
     for (const node of root.querySelectorAll('[data-review-listing]')) bind(`[data-review-listing="${node.dataset.reviewListing}"]`,'click',async button=>{
       const approve = button.dataset.reviewListing === 'approve';
