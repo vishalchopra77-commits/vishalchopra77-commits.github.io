@@ -365,11 +365,11 @@
         const selected = profiles.find(([group,record])=>group===query.get('group') && record.id===query.get('edit'));
         content = selected ? catalogueEditor(selected[1],selected[0],true) : section('Profile unavailable','<p>This profile is not assigned to your account.</p>');
       } else {
-        content = section('Directory profiles',adminTable(['Provider','Location','Status','Actions'],profiles.map(([group,record])=>[
-          `<span class="admin-record-name">${adminPhoto(record,group)}${esc(record.name)}</span>`,esc(record.town+', '+record.state),
-          `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden or awaiting review':'Published'}</span>`,
-          `<a href="${recordEditHref('/account/','directory',record.id,group)}">Edit profile</a>`
-        ]),'No directory profiles are assigned to your account.'));
+        content = section('Directory profiles',adminTable(['Provider','Type','Location','Status','Actions'],profiles.map(([group,record])=>[
+          `<span class="admin-record-name">${adminPhoto(record,group)}${esc(record.name)}</span>`,esc(directoryChannels.find(([,,key])=>key===group)?.[0] || group),esc(record.town+', '+record.state),
+          `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Awaiting review':'Published'}</span>`,
+          `<a href="${recordEditHref('/account/','directory',record.id,group)}">Edit profile</a>${record.hidden?'':` · <a href="${profilePublicUrl(group,record)}">View public page</a>`}`
+        ]),'You have no directory profiles yet. Choose Add Directory Profile to create one.')+'<p class="market-note">After you send a profile or a change, it stays hidden until our team approves it, usually within 1 business day.</p>');
       }
     } else {
       const listings = () => api.from('market_listings').select('id,title,mode,status,created_at,size,kind,condition,price,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
@@ -611,6 +611,73 @@
       form.addEventListener('input',saveDraft);
       form.addEventListener('change',saveDraft);
     }
+    show(0);
+  }
+
+  function directoryProblems(form) {
+    const errors = [];
+    const warnings = [];
+    const value = name => (form.elements[name]?.value || '').trim();
+    if (value('label').length<2) errors.push('Add the provider name.');
+    if (!value('town')) errors.push('Enter the suburb or city.');
+    if (!value('state')) errors.push('Choose the state or territory.');
+    if (value('coverage').length<5) errors.push('Describe the service area.');
+    if (!form.querySelector('[data-directory-choice="services"] input:checked')) errors.push('Choose at least one service.');
+    if (value('description').length<20) errors.push('Write an overview of at least 20 characters.');
+    if (!form.querySelector('[data-directory-gallery] li .admin-thumb')) warnings.push('Profiles with photos get more enquiries. Add at least one.');
+    if (!value('example')) warnings.push('Add an example job so customers know what to ask for.');
+    return {errors,warnings};
+  }
+
+  function enhanceDirectoryForm(form) {
+    const sections = [...form.querySelectorAll(':scope > details')];
+    const titleOf = section => section.querySelector('summary')?.textContent.trim().replace(/ [0-9]+ selected$/,'') || '';
+    const stepDefs = [['Provider and location',['Business and location']],['Services and coverage',['Coverage and services','Transport routes and fleet','Trade lanes']],['About and jobs',['Provider overview','Jobs and enquiries']],['Photos and send',['Profile gallery','Visibility']]];
+    const stepOf = section => { const index = stepDefs.findIndex(([,titles])=>titles.includes(titleOf(section))); return index<0 ? 0 : index; };
+    const last = stepDefs.length-1;
+    let step = 0;
+    const nav = document.createElement('ol');
+    nav.className = 'listing-steps';
+    nav.innerHTML = stepDefs.map(([label],index)=>`<li><span>${index+1}</span> ${label}</li>`).join('');
+    form.prepend(nav);
+    const actions = form.querySelector('.record-editor-actions');
+    const review = document.createElement('section');
+    review.className = 'listing-review';
+    form.insertBefore(review,actions);
+    const pager = document.createElement('div');
+    pager.className = 'listing-pager';
+    pager.innerHTML = '<button type="button" class="outline" data-step-back>Back</button><button type="button" class="btn" data-step-next>Next</button>';
+    form.insertBefore(pager,actions);
+    const hide = (node,hidden) => node.classList.toggle('step-hidden',hidden);
+    function show(next) {
+      step = next;
+      sections.forEach(section=>{ const inStep = stepOf(section)===step; hide(section,!inStep); if (inStep) section.open = true; });
+      hide(review,step!==last); hide(actions,step!==last);
+      hide(pager.querySelector('[data-step-back]'),step===0); hide(pager.querySelector('[data-step-next]'),step===last);
+      nav.querySelectorAll('li').forEach((item,index)=>{ item.dataset.state = index<step?'done':index===step?'current':'todo'; });
+      if (step===last) {
+        const {errors,warnings} = directoryProblems(form);
+        const items = [...errors.map(text=>`<li class="is-error">✗ ${esc(text)}</li>`),...warnings.map(text=>`<li class="is-warning">! ${esc(text)}</li>`)];
+        review.innerHTML = `<h2>Before you send</h2><ul class="listing-checklist" role="status">${items.length ? items.join('') : '<li class="is-ok">✓ Everything needed is filled in.</li>'}</ul>`;
+      }
+      nav.scrollIntoView({block:'start',behavior:'smooth'});
+    }
+    pager.addEventListener('click',event=>{
+      if (event.target.closest('[data-step-back]')) { show(step-1); return; }
+      if (!event.target.closest('[data-step-next]')) return;
+      const fields = [...form.elements].filter(field=>field.name && sections.some(section=>stepOf(section)===step && section.contains(field)));
+      for (const field of fields) if (!field.checkValidity()) { field.reportValidity(); return; }
+      show(step+1);
+    });
+    form.addEventListener('invalid',event=>{
+      const section = sections.find(item=>item.contains(event.target));
+      if (section && stepOf(section)!==step) show(stepOf(section));
+    },true);
+    form.addEventListener('submit',event=>{
+      if (event.defaultPrevented) return;
+      const {errors} = directoryProblems(form);
+      if (errors.length && step===last) { event.stopImmediatePropagation(); event.preventDefault(); setStatus('Please fix: '+errors[0],true); }
+    },true);
     show(0);
   }
 
@@ -1690,6 +1757,7 @@
     root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && ['account','submit','admin','request'].includes(page) ? signIn() : await choices[page]();
     if (window.matchMedia('(max-width: 900px)').matches) root.querySelector('.workspace-menu')?.removeAttribute('open');
     root.removeAttribute('aria-busy');
+    try { const flash = sessionStorage.getItem('cj-flash'); if (flash) { sessionStorage.removeItem('cj-flash'); setStatus(flash); } } catch { /* storage unavailable */ }
     for (const node of root.querySelectorAll('[data-path]')) renderPhoto(node,node.dataset.path);
     for(const form of root.querySelectorAll('.record-editor-form')) {
       form.addEventListener('invalid',event=>{
@@ -1914,6 +1982,7 @@
     const directoryForm = root.querySelector('#market-directory-create');
     if(directoryForm) {
       bindDirectoryAutosave(directoryForm);
+      enhanceDirectoryForm(directoryForm);
       const saveGallery=bindPhotoEditor(directoryForm.querySelector('[data-directory-gallery]'));
       bind('#market-directory-create','submit',async (form,event)=>{
         const fields=form.elements;
@@ -1929,6 +1998,7 @@
           p_featured:fields.featured?.checked ?? false,p_publish:event.submitter?.value==='publish'
         }));
         try { localStorage.removeItem('cj-directory-draft-'+user.id+'-'+group); } catch { /* storage unavailable */ }
+        try { sessionStorage.setItem('cj-flash',page==='account' ? 'Profile sent for review. Our team usually reviews new profiles within 1 business day and it goes live once approved.' : event.submitter?.value==='publish' ? 'Profile published.' : 'Profile saved as hidden. Publish it when you are ready.'); } catch { /* storage unavailable */ }
         location.assign(recordEditHref(page==='account'?'/account/':'/admin/','directory',id,group));
       });
     }
