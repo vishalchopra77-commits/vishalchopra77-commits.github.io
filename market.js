@@ -614,6 +614,41 @@
     show(0);
   }
 
+  // Keeps a half-filled new provider profile in this browser so a refresh does not lose it.
+  function bindDirectoryAutosave(form) {
+    const key = 'cj-directory-draft-'+user.id+'-'+form.dataset.group;
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || 'null');
+      if (saved?.values?.label || saved?.values?.description) {
+        for (const [name,value] of Object.entries(saved.values)) { const field = form.elements[name]; if (field?.tagName && !['checkbox','file'].includes(field.type)) field.value = value; }
+        for (const picker of form.querySelectorAll('[data-directory-choice]')) {
+          const picked = saved.checks?.[picker.dataset.directoryChoice] || [];
+          for (const box of picker.querySelectorAll('input')) box.checked = picked.includes(box.value);
+          picker.querySelector('[data-choice-count]').textContent = picker.querySelectorAll('input:checked').length+' selected';
+        }
+        const note = document.createElement('p');
+        note.className = 'listing-restore';
+        note.setAttribute('role','status');
+        note.innerHTML = 'Restored your unsaved details. Photos are not kept, so add them again. <button type="button" class="text-btn">Start over</button>';
+        note.querySelector('button').addEventListener('click',()=>{ try { localStorage.removeItem(key); } catch { /* storage unavailable */ } location.reload(); });
+        form.prepend(note);
+      }
+    } catch { /* ignore a damaged saved draft */ }
+    let timer;
+    const save = () => {
+      clearTimeout(timer);
+      timer = setTimeout(()=>{
+        const values = {};
+        for (const field of form.elements) if (field.name && !['checkbox','file','submit','button','fieldset'].includes(field.type) && field.tagName!=='FIELDSET') values[field.name] = field.value;
+        const checks = {};
+        for (const picker of form.querySelectorAll('[data-directory-choice]')) checks[picker.dataset.directoryChoice] = [...picker.querySelectorAll('input:checked')].map(box=>box.value);
+        try { localStorage.setItem(key,JSON.stringify({values,checks,savedAt:Date.now()})); } catch { /* storage unavailable */ }
+      },600);
+    };
+    form.addEventListener('input',save);
+    form.addEventListener('change',save);
+  }
+
   async function saveListing(form,event,saveGallery,creating) {
     const data = formData(form);
     const specs = collectSpecs(form,data.mode);
@@ -854,6 +889,21 @@
       ]),'No sample reviews.'),false);
   }
 
+  // Full choice lists so providers are not limited to what existing profiles happen to use.
+  const directoryCatalogue = {
+    carriers:{companyType:['Asset-based carrier','Transport broker','Owner-operator','Specialist heavy haulage'],
+      services:['Port pickup','Site delivery','Empty returns','Interstate haulage','Container relocation','Container unpacking support','Depot storage','Same-day delivery'],
+      equipment:['Sidelifter','Skel trailer','Tilt tray','Flatbed','Crane truck','Forklift','Side loader'],
+      shipments:['Port-to-site','Site-to-port','Depot transfers','Site-to-site','Interstate'],
+      freight:['Empty containers','Loaded containers','High cube containers','Refrigerated containers','Dangerous goods','Oversize or heavy loads'],
+      sizes:['10 ft','20 ft','40 ft','45 ft']},
+    brokers:{companyType:['Customs brokerage','Freight forwarder with customs services','Customs and quarantine consultant'],
+      services:['Customs clearance','Sea freight','Quarantine and biosecurity','Import documentation','Freight forwarding','Tariff classification','Port-to-door service','Duty and GST advice','Import permits','Dangerous goods documentation','Export documentation'],
+      commodities:['Consumer goods','Retail stock','Building materials','Electronics','Machinery and equipment','Furniture','Automotive parts','Food and beverages','Chemicals','Textiles and clothing','Timber and wood products','Medical supplies','Mining equipment']},
+    inspectors:{services:['Pre-purchase photo report','Damage and repair assessment','On-hire / off-hire condition survey','Shipping / CSC survey','Container grading','Water-tightness check','Refrigeration unit check','Damage report for insurance'],
+      equipment:['Standard dry container','High cube','Refrigerated','Open top / flat rack','Side opening','ISO tank'],
+      attendance:['Depot visit','Mobile site visit','Remote photo review']}
+  };
   const directoryChoices = {
     carriers: {companyType:'Provider type', services:'Services', equipment:'Equipment', shipments:'Shipment types', freight:'Freight', sizes:'Container sizes'},
     inspectors: {services:'Services', equipment:'Container equipment', attendance:'Attendance'},
@@ -867,9 +917,10 @@
       [...new Set([...values,current].filter(Boolean))].map(value=>`<option${value===current?' selected':''}>${esc(value)}</option>`).join('')
     }</select></label>`;
     const choices = Object.entries(fields).map(([key,label])=>{
-      if (key==='companyType') return select(key,label,peers.map(peer=>peer[key]),record[key]);
+      const known = directoryCatalogue[group]?.[key] || [];
+      if (key==='companyType') return select(key,label,[...known,...peers.map(peer=>peer[key])],record[key]);
       const current = record[key] || [];
-      const values = [...new Set([...peers.flatMap(peer=>peer[key] || []),...current])].sort();
+      const values = [...new Set([...known,...peers.flatMap(peer=>peer[key] || []),...current])].sort();
       return `<details class="editor-picker" data-directory-choice="${key}"><summary>${label} <span data-choice-count>${current.length} selected</span></summary>
         <fieldset aria-label="${label}">${values.map(value=>`<label class="record-editor-check"><input type="checkbox" value="${esc(value)}"${current.includes(value)?' checked':''}> ${esc(value)}</label>`).join('')}</fieldset></details>`;
     }).join('');
@@ -878,7 +929,9 @@
       editorAccordion('Coverage and services',`<div class="market-fields">
         <label>Service area<input name="coverage" list="directory-coverage" minlength="5" maxlength="400" ${creating?'required':''} data-content-field${Object.hasOwn(record.content || {},'coverage')?'':' data-inherited'} value="${esc(record.coverage)}">
           <datalist id="directory-coverage">${options([...new Set(['Australia-wide',...peers.map(peer=>peer.coverage)].filter(Boolean))])}</datalist>
-        </label>${choices}</div>`) +
+        </label>
+        <fieldset class="spec-checks" data-coverage-picks><legend>Quick pick for the service area <small>Tick to fill the field above</small></legend>${['Australia-wide',...states].map(value=>`<label><input type="checkbox" value="${value}"> ${value}</label>`).join('')}</fieldset>
+        ${choices}</div>`) +
       (group==='brokers'?editorAccordion('Trade lanes',`<div class="market-fields">${input('route','Example trade lane')}</div>`):group==='carriers'?editorAccordion('Transport routes and fleet',`<div class="market-fields">${input('origins','Pickup areas')}${input('destinations','Delivery areas')}${input('route','Example route')}${input('fleet','Fleet size','number')}</div>`):'');
   }
 
@@ -1003,8 +1056,10 @@
       description:(record.id?window.marketDemo.directoryInfo(group,record).about:[]).filter(Boolean).join('\n\n'),
       coverage:record.coverage,services:record.services?.join(', '),example:record.example,notes:record.notes
     };
+    const hints = {description:'What you do, who you help and where. For example: "Container transport from Fremantle Port across Perth metro with sidelifters and tilt trays."',example:'For example: 20 ft container from Fremantle Port to a depot in Welshpool.',notes:'For example: container size and weight, site access, preferred dates.'};
+    const creating = !record.id && group!=='listings';
     return groups.map(([heading,fields])=>editorAccordion(heading,fields.map(([key,label])=>
-      `<label>${label}<textarea name="${key}" data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} rows="${key==='description'?7:4}" maxlength="3000"${group==='listings'?' placeholder="Leave blank to use the current sample text"':''}>${esc(stored[key] ?? fallback[key] ?? '')}</textarea></label>`
+      `<label>${label}<textarea name="${key}"${group!=='listings'?` placeholder="${esc(hints[key] || '')}"`:''}${creating&&key==='description'?' required minlength="20"':''} data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} rows="${key==='description'?7:4}" maxlength="3000"${group==='listings'?' placeholder="Leave blank to use the current sample text"':''}>${esc(stored[key] ?? fallback[key] ?? '')}</textarea></label>`
     ).join(''))).join('');
   }
 
@@ -1847,8 +1902,18 @@
       else fullListingForm.elements.state.addEventListener('change',()=>configureListingFields(fullListingForm));
       bind('#market-edit-page','submit',(form,event)=>saveListing(form,event,saveGallery,form.dataset.create==='true'));
     }
+    for (const picks of root.querySelectorAll('[data-coverage-picks]')) {
+      const form = picks.closest('form');
+      picks.addEventListener('change',()=>{
+        const coverage = form.elements.coverage;
+        const chosen = [...picks.querySelectorAll('input:checked')].map(box=>box.value);
+        const value = chosen.includes('Australia-wide') ? 'Australia-wide' : chosen.join(', ');
+        if (!coverage.value || coverage.value===coverage.dataset.auto) { coverage.value = value; coverage.dataset.auto = value; coverage.dispatchEvent(new Event('input',{bubbles:true})); }
+      });
+    }
     const directoryForm = root.querySelector('#market-directory-create');
     if(directoryForm) {
+      bindDirectoryAutosave(directoryForm);
       const saveGallery=bindPhotoEditor(directoryForm.querySelector('[data-directory-gallery]'));
       bind('#market-directory-create','submit',async (form,event)=>{
         const fields=form.elements;
@@ -1863,6 +1928,7 @@
           p_group:group,p_name:fields.label.value,p_town:fields.town.value,p_state:fields.state.value,p_content:content,
           p_featured:fields.featured?.checked ?? false,p_publish:event.submitter?.value==='publish'
         }));
+        try { localStorage.removeItem('cj-directory-draft-'+user.id+'-'+group); } catch { /* storage unavailable */ }
         location.assign(recordEditHref(page==='account'?'/account/':'/admin/','directory',id,group));
       });
     }

@@ -172,7 +172,7 @@ if (profile) {
     <div class="wrap profile-layout">
       <div class="profile-content">
         <section aria-labelledby="overview-heading"><h2 id="overview-heading">Overview</h2><div class="profile-about"><h3>About ${carrier.name}</h3>${(carrier.about || carrierAbout[carrier.id]).map(paragraph => `<p>${paragraph}</p>`).join('')}</div>
-          <div class="profile-highlights"><h3>What customers highlighted in the sample reviews</h3><div class="carrier-pills">${reviewTopics.map(topic => `<a href="#carrier-feedback" data-review-topic="${topic}">${topic} · ${reviews.filter(review => review.topics.includes(topic)).length}</a>`).join('')}</div></div>
+          <div class="profile-highlights"${carrier.live?' hidden':''}><h3>What customers highlighted in the sample reviews</h3><div class="carrier-pills">${reviewTopics.map(topic => `<a href="#carrier-feedback" data-review-topic="${topic}">${topic} · ${reviews.filter(review => review.topics.includes(topic)).length}</a>`).join('')}</div></div>
           <dl class="profile-specs">${brokerProfile ? `
             <div><dt>Office</dt><dd>${carrier.town}, ${carrier.state}</dd></div>
             <div><dt>Provider type</dt><dd>${carrier.companyType}</dd></div>
@@ -265,7 +265,7 @@ if (profile) {
           <p>Request a quote directly from this ${providerName}.</p>
           <a class="outline carrier-profile-link" href="#direct-quote">Get a Quote</a>
         </section>
-        <div class="profile-quote"><h2>${brokerProfile ? 'Get multiple broker quotes' : 'Get multiple transport quotes'}</h2><p>${brokerProfile ? 'Share the goods, origin and arrival port in one request.' : 'Add your route and container details to prepare a quote request.'}</p><a class="btn" href="${brokerProfile ? '/market/request/?channel=Customs%20Brokers' : requestPage}">Post Your Request</a></div>
+        <div class="profile-quote"><h2>${brokerProfile ? 'Get multiple broker quotes' : 'Get multiple transport quotes'}</h2><p>${brokerProfile ? 'Share the goods, origin and arrival port in one request.' : 'Add your route and container details to prepare a quote request.'}</p><a class="btn" href="${brokerProfile ? '/market/request/?channel=Customs%20Brokers' : '/market/request/?channel=Container%20Transport'}">Post Your Request</a></div>
         <a class="outline" href="${directoryUrl}">${brokerProfile ? 'Browse Other Brokers' : 'Browse Other Carriers'}</a>
       </aside>
     </div>`;
