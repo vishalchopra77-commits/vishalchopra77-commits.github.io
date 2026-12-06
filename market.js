@@ -1415,7 +1415,7 @@
   function adminTable(headers, rows, empty) {
     return rows.length ? `<div class="admin-table-wrap"><table class="admin-table">
       <thead><tr>${headers.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map(cells=>`<tr>${cells.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      <tbody>${rows.map(cells=>`<tr>${cells.map((cell,index)=>`<td data-label="${esc(String(headers[index] ?? '').replace(/<[^>]*>/g,''))}"><span class="cell">${cell}</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<p class="admin-empty">${empty}</p>`;
   }
 
