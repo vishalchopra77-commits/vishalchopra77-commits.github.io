@@ -314,7 +314,7 @@
     } else if (view === 'directory') {
       const [owned, catalogue] = await Promise.all([unwrap(api.rpc('my_directory_profiles')),catalogueRecords()]);
       if (catalogue.data) window.marketDemo.apply(catalogue.data);
-      const profiles = owned.map(({group_name,record_id})=>[group_name,window.marketDemo.all(group_name).find(record=>record.id===record_id)]).filter(([,record])=>record);
+      const profiles = (owned || []).map(({group_name,record_id})=>[group_name,window.marketDemo.all(group_name).find(record=>record.id===record_id)]).filter(([,record])=>record);
       if (query.has('new')) {
         content = directoryCreation(query.get('group'),true);
       } else if (query.has('edit')) {
@@ -323,7 +323,7 @@
       } else {
         content = section('Directory profiles',adminTable(['Provider','Location','Status','Actions'],profiles.map(([group,record])=>[
           `<span class="admin-record-name">${adminPhoto(record,group)}${esc(record.name)}</span>`,esc(record.town+', '+record.state),
-          record.hidden?'Hidden or awaiting review':'Published',
+          `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden or awaiting review':'Published'}</span>`,
           `<a href="${recordEditHref('/account/','directory',record.id,group)}">Edit profile</a>`
         ]),'No directory profiles are assigned to your account.'));
       }
@@ -786,7 +786,7 @@
   }
 
   function metricCards(metrics) {
-    return `<div class="admin-metrics">${metrics.map(([label,count,url,description])=>
+    return `<div class="admin-metrics" style="--cols:${metrics.length<=4?metrics.length:3}">${metrics.map(([label,count,url,description])=>
       `<a href="${url}" class="admin-metric"><span>${label}</span><strong>${count ?? '—'}</strong><small>${description}</small><span class="admin-metric-arrow" aria-hidden="true">↗</span></a>`
     ).join('')}</div>`;
   }
@@ -904,7 +904,7 @@
       if (superadmin) {
         const reports = report.data;
         content += reports ? `<div class="admin-report-grid">
-          ${reportBars('Enquiries by channel',[...new Set(channels)].map(channel=>[channel,reports.channels[channel] || 0]),adminHref('enquiries'),'Open enquiries')}
+          ${reportBars('Enquiries by channel',['Seller',...new Set(channels)].map(channel=>[channel,reports.channels[channel] || 0]),adminHref('enquiries'),'Open enquiries')}
           ${reportBars('Published inventory by type',modes.map(mode=>[mode,(reports.listing_types[mode] || 0) + window.marketDemo.visible('listings').filter(record=>record.mode===mode).length]),adminHref('listings'),'Open listings')}
         </div>` + section('Recent listing activity',activityTable(reports.activity)) : reportUnavailable;
       }
@@ -1025,10 +1025,12 @@
             <div class="market-actions"><a class="outline" href="${adminHref('demo','&group='+group)}">Manage Profiles</a><a href="${url}">View Directory ↗</a></div></section>`;
         }).join('')}</div>`;
       } else {
-        content = period + (report ? section('Accounts',adminTable(['Metric','Count'],[
-          ['Accounts created',report.joined],['Accounts with a sign-in in this period',report.signed_in],['Registered accounts, all time',report.members]
-        ],'')) + section('Enquiries by channel',adminTable(['Channel','Enquiries'],['Seller',...channels].map(channel=>[channel,report.channels[channel] || 0]),'')) +
-        section('Published inventory by type · current',adminTable(['Listing type','Published'],modes.map(mode=>[mode,(report.listing_types[mode] || 0) + window.marketDemo.visible('listings').filter(record=>record.mode===mode).length]),'')) : reportUnavailable);
+        const types = report ? modes.map(mode=>[mode,(report.listing_types[mode] || 0) + window.marketDemo.visible('listings').filter(record=>record.mode===mode).length]) : [];
+        const enquiryRows = report ? ['Seller',...channels].map(channel=>[channel,report.channels[channel] || 0]) : [];
+        content = period + (report ? `<div class="admin-stat-strip">${[['Accounts created',report.joined],['Signed in',report.signed_in],['Registered accounts',report.members],
+          ['Enquiries',enquiryRows.reduce((sum,[,count])=>sum+count,0)]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>
+          <div class="admin-report-grid">${reportBars('Enquiries by channel',enquiryRows,adminHref('enquiries'),'Open enquiries')}${reportBars('Published inventory by type',types,adminHref('listings'),'Open listings')}</div>` +
+          section('Recent listing activity',activityTable(report.activity)) : reportUnavailable);
       }
     } else if (view === 'members') {
       const search = (query.get('q') || '').trim().slice(0,120);
@@ -1133,7 +1135,12 @@
         ]),'No activity recorded yet.'));
     } else if (view === 'team') {
       const email = esc((query.get('email') || '').slice(0,254));
-      content = section('Roles and permissions',adminTable(['Role','Access'],[
+      const {data:teamMembers} = await api.rpc('market_admin_members',{p_query:'',p_page:0});
+      const team = (teamMembers || []).filter(member=>member.role !== 'Member');
+      content = section(`Team members · ${team.length}`,teamMembers ? '<p class="admin-sub">Among the 25 most recently created accounts. Use Users to search others.</p>' + adminTable(['Member','Role','Email','Joined'],team.map(member=>[
+        `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${esc(String(member.display_name || member.email || '?').slice(0,1).toUpperCase())}</span><span><strong>${esc(member.display_name || member.email)}</strong></span></span>`,
+        `<span class="admin-pill" data-role="${esc(String(member.role).toLowerCase().replaceAll(' ','-'))}">${esc(member.role)}</span>`,esc(member.email || ''),esc(date(member.created_at))]),'No team members yet.') : reportUnavailable) +
+      section('Roles and permissions',adminTable(['Role','Access'],[
         ['Super admin','Marketplace administration, reports, demo data and reviewer access'],
         ['Listing reviewer','Review and manage listing submissions'],
         ['Member','Manage their own profile, listings and enquiries']
@@ -1254,6 +1261,7 @@
     profile = user ? await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle()) : null;
     const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage};
     root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && ['account','submit','admin','request'].includes(page) ? signIn() : await choices[page]();
+    if (window.matchMedia('(max-width: 900px)').matches) root.querySelector('.workspace-menu')?.removeAttribute('open');
     root.removeAttribute('aria-busy');
     for (const node of root.querySelectorAll('[data-path]')) renderPhoto(node,node.dataset.path);
     for(const form of root.querySelectorAll('.record-editor-form')) {

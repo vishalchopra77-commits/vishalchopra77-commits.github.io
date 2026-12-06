@@ -331,3 +331,10 @@ td .admin-chips span, .workspace-record-card .admin-chips span { white-space:now
 .admin-pill[data-role="super-admin"] { background:var(--amber); color:var(--deep); }
 .admin-pill[data-role="listing-reviewer"] { background:#dbe8f5; color:#1d4666; }
 .admin-record-name > .admin-avatar { display:grid; }
+.admin-metrics { grid-template-columns:repeat(var(--cols,3),1fr); }
+@media (max-width:900px) { .admin-metrics { grid-template-columns:repeat(2,1fr); } }
+@media (max-width:480px) { .admin-metrics { grid-template-columns:1fr; } }
+
+/* Checkbox rows */
+label:has(> input[type="checkbox"]) { display:flex; align-items:center; gap:10px; font-weight:600; }
+label > input[type="checkbox"] { width:18px; height:18px; min-height:0; flex:none; margin:0; accent-color:var(--deep); }
