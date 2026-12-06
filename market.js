@@ -384,6 +384,15 @@
         request = uuidPattern.test(id) ? api.from('market_listings').select('*').eq('owner_id',user.id).eq('demo',false).eq('id',id) : null;
       } else if (view === 'listings' && statusFilter) request = request.eq('status',statusFilter);
       const rows = request ? await unwrap(request) : [];
+      let sampleOwned = [];
+      if (!editing) {
+        const [mine,catalogueResult] = await Promise.all([api.rpc('my_sample_listings'),catalogueRecords()]);
+        if (catalogueResult.data) window.marketDemo.apply(catalogueResult.data);
+        sampleOwned = (mine.data || []).map(item=>window.marketDemo.all('listings').find(record=>String(record.id)===item.record_id)).filter(Boolean);
+      }
+      const sampleTable = adminTable(['Listing','Type','Status','Location','Action'],sampleOwned.map(record=>[
+        `<strong>${esc(record.title)}</strong>`,esc(record.mode),`<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'} · Sample</span>`,esc(record.city+', '+record.state),
+        record.hidden ? '—' : `<a href="${demoListingUrl(record)}">View listing ↗</a>`]),'');
       const table = records => adminTable(['Listing','Type','Status','Created','Action'],records.map(row=>[
         `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>`,
         esc(date(row.created_at)),['draft','changes_requested'].includes(row.status)
@@ -397,13 +406,13 @@
       } else if (view === 'listings') {
         const entries = [['','All statuses'],['draft','Draft'],['pending','Awaiting review'],['changes_requested','Changes requested'],['published','Published'],['archived','Archived']];
         content = `<nav class="admin-period" aria-label="Filter listings by status">${entries.map(([value,label])=>`<a href="${href(view)}${value?'&status='+value:''}"${value===statusFilter?' aria-current="page"':''}>${label}</a>`).join('')}</nav>` +
-          section('Listing records',table(rows));
+          section('Listing records',table(rows)) + (sampleOwned.length ? section(`Sample listings linked to your account · ${sampleOwned.length}`,'<p class="admin-sub">These sample listings on the website belong to your account. Our team edits them.</p>'+sampleTable) : '');
       } else {
         const counted = await api.rpc('my_enquiry_counts');
         const counts = counted.error ? null : counted.data;
         const enquiries = counts ? null : await api.from('market_enquiries').select('id',{count:'exact',head:true});
         content = metricCards([
-          ['My listings',rows.length,href('listings'),'All your listings'],
+          ['My listings',rows.length+sampleOwned.length,href('listings'),sampleOwned.length ? 'Includes '+sampleOwned.length+' sample listing'+(sampleOwned.length===1?'':'s') : 'All your listings'],
           ['Awaiting review',rows.filter(row=>row.status==='pending').length,href('listings')+'&status=pending','Submitted for approval'],
           ['Published',rows.filter(row=>row.status==='published').length,href('listings')+'&status=published','Visible on the marketplace'],
           counts ? ['Unread enquiries',counts.unread,href('enquiries'),counts.received+' received · '+counts.sent+' sent']
@@ -931,10 +940,11 @@
       const photos = auction ? window.marketDemo.auctionPhotos[record.id] : [[`admin-thumb-stock p${record.image}`,'Container cover photo']];
       const stored = record.content || {};
       const field = (key,label,value,extraAttrs='') => `<label>${label}<input name="${key}" data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} value="${esc(value)}" ${extraAttrs}></label>`;
-      let extra = editorAccordion('Seller',`<div class="market-fields">${field('sellerName','Seller name',record.sellerName || '','maxlength="100"')}</div>`);
+      const ownerSelect = record.sellerOptions ? `<label>Seller account <small>The user who owns this listing</small><select name="ownerId" data-sample-owner="${esc(record.id)}"><option value=""${record.ownerId?'':' selected'}>No account linked</option>${record.sellerOptions.map(item=>`<option value="${esc(item.id)}"${item.id===record.ownerId?' selected':''}>${esc(item.display_name)}</option>`).join('')}</select></label>` : '';
+      let extra = editorAccordion('Seller',`<div class="market-fields">${ownerSelect}${field('sellerName','Seller name',record.sellerName || '','maxlength="100"')}</div>`);
       if (auction) {
         const local = value => value ? String(value).slice(0,16) : '';
-        extra = editorAccordion('Seller details',`<div class="market-fields">${field('sellerName','Seller name',record.sellerName || '','maxlength="100"')}
+        extra = editorAccordion('Seller details',`<div class="market-fields">${ownerSelect}${field('sellerName','Seller name',record.sellerName || '','maxlength="100"')}
           <label>Seller type<select name="sellerType" data-content-field${Object.hasOwn(stored,'sellerType')?'':' data-inherited'}>${[...new Set(['Business seller','Private seller',info.seller.type])].map(value=>`<option${value===info.seller.type?' selected':''}>${esc(value)}</option>`).join('')}</select></label>
           ${field('sellerLocation','Seller location',info.seller.location,'maxlength="100"')}</div>
           <label>About the seller<textarea name="sellerAbout" data-content-field${Object.hasOwn(stored,'sellerAbout')?'':' data-inherited'} rows="3" maxlength="600">${esc(info.seller.about)}</textarea></label>`) +
@@ -1415,10 +1425,12 @@
       if (conditionFilter) request = request.eq('condition',conditionFilter);
       if (search) request = request.ilike('title','%'+search+'%');
       if (matchingOwners?.length) request = request.in('owner_id',matchingOwners.map(row=>row.id));
-      const [rows, demoResult] = await Promise.all([
+      const [rows, demoResult, sampleOwnersResult] = await Promise.all([
         matchingOwners?.length === 0 ? [] : unwrap(request),
-        superadmin ? catalogueRecords() : null
+        superadmin ? catalogueRecords() : null,
+        superadmin ? api.rpc('admin_catalogue_owners') : null
       ]);
+      const sampleOwner = new Map((sampleOwnersResult?.data || []).filter(item=>item.group_name==='listings').map(item=>[item.record_id,item]));
       const ownerIds = [...new Set(rows.map(row=>row.owner_id))];
       const owners = matchingOwners || (ownerIds.length ? await unwrap(api.from('profiles').select('id,display_name').in('id',ownerIds)) : []);
       const ownerNames = new Map(owners.map(row=>[row.id,row.display_name]));
@@ -1461,7 +1473,7 @@
       ];
       const sampleRow = row => [
         `<span class="admin-record-name">${adminPhoto(row,'listings')}<span><strong>${row.hidden ? esc(row.title) : `<a href="${demoListingUrl(row)}">${esc(row.title)}</a>`}</strong><small class="admin-sub">${esc(specs(row))}</small></span></span>`,
-        esc(row.sellerName || 'Sample seller'),esc(row.mode),esc(row.city+', '+row.state),priceLabel(row),
+        (sampleOwner.get(String(row.id))?.owner_id ? `<a href="${adminHref('members','&user='+sampleOwner.get(String(row.id)).owner_id)}">${esc(sampleOwner.get(String(row.id)).owner_name || row.sellerName)}</a>` : esc(row.sellerName || 'No seller account')),esc(row.mode),esc(row.city+', '+row.state),priceLabel(row),
         `<span class="admin-pill">${row.hidden ? 'Hidden' : 'Published'} · Sample</span>`,'—',
         `<a href="${recordEditHref('/admin/','demo',row.id,'listings')}">Edit listing</a>`
       ];
@@ -1526,7 +1538,7 @@
       if (detailError || !detail) {
         content = section('User',`<p class="admin-notice">${detailError ? 'User details need the latest database update.' : 'That user no longer exists.'}</p><a href="${adminHref('members')}">Back to users</a>`);
       } else {
-        const {account,profile,listings:userListings,directory:userDirectory,enquiries:counts} = detail;
+        const {account,profile,listings:userListings,directory:userDirectory,enquiries:counts,sample_listings:userSamples=[]} = detail;
         window.marketDemo.apply((await catalogueRecords()).data || []);
         const nameOf = row => window.marketDemo.all(row.group_name).find(record=>String(record.id)===row.record_id)?.name || row.label || row.record_id;
         const title = profile?.display_name || account.email || 'User';
@@ -1539,11 +1551,16 @@
           section(`Listings · ${userListings.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userListings.map(item=>[
             esc(item.title),esc(item.mode),esc(item.city+', '+item.state),esc(money.format(item.price)),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(String(item.status).replaceAll('_',' '))}</span>`,
             `<a href="${recordEditHref('/admin/','listings',item.id)}">Edit</a> · <button type="button" class="text-btn danger" data-delete-listing="${esc(item.id)}" data-title="${esc(item.title)}">Delete</button>`]),'This user has no listings.')) +
+          (userSamples.length ? section(`Sample listings · ${userSamples.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userSamples.map(item=>{
+            const record = window.marketDemo.all('listings').find(entry=>String(entry.id)===item.record_id);
+            return record ? [esc(record.title),esc(record.mode),esc(record.city+', '+record.state),esc(money.format(record.price)),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'} · Sample</span>`,
+              `<a href="${recordEditHref('/admin/','demo',record.id,'listings')}">Edit</a>`] : [esc('Listing '+item.record_id),'','','','',''];
+          }),'')) : '') +
           section(`Directory profiles · ${userDirectory.length}`,adminTable(['Profile','Type','Status','Actions'],userDirectory.map(item=>[
             esc(nameOf(item)),esc(directoryNames[item.group_name] || item.group_name),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'}</span>`,
             `<a href="${recordEditHref('/admin/','demo',item.record_id,item.group_name)}">Edit profile</a>`]),'No directory profiles are linked to this user.')) +
           section('Delete this user',locked ? `<p class="admin-sub">${account.id===user.id ? 'You cannot delete your own account.' : 'Remove this account\'s admin or reviewer access before deleting it.'}</p>` :
-            `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} listing${userListings.length===1?'':'s'}, plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>
+            `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} real listing${userListings.length===1?'':'s'} (sample listings are unlinked, not deleted), plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>
             <button type="button" class="outline danger" data-delete-user="${esc(account.id)}" data-name="${esc(title)}" data-listings="${userListings.length}">Delete user and listings</button>`);
       }
     } else if (view === 'members') {
@@ -1561,7 +1578,7 @@
       for (const name of sellerNames) {
         const owned = sampleListings.filter(record=>record.sellerName===name);
         identityRows.push([name,'Seller',[...new Set(owned.map(record=>record.city+', '+record.state))].slice(0,2).join(' · '),`${owned.length} listing${owned.length===1?'':'s'}`,
-          '<span class="admin-sub">Seller details are edited on each listing</span>',`<a href="/admin/?view=listings&seller=${encodeURIComponent(name)}">View listings</a>`]);
+          (() => { const own = ownerOf.get('listings:'+owned[0].id); return own?.owner_id ? `<a href="${adminHref('members','&user='+own.owner_id)}">${esc(own.owner_name || own.owner_email)}</a>` : '<span class="admin-sub">No account linked. Set it on each listing.</span>'; })(),`<a href="/admin/?view=listings&seller=${encodeURIComponent(name)}">View listings</a>`]);
       }
       for (const [, ,group] of directoryChannels) {
         for (const record of window.marketDemo.all(group)) {
@@ -1633,6 +1650,11 @@
       const groupUrl = adminHref('demo','&group='+group);
       const creation = !listing && query.has('new') ? directoryCreation(group) : '';
       const selected = editId && records.find(record=>String(record.id)===editId);
+      if (selected && listing) {
+        const [ownersResult,profileResult] = await Promise.all([api.rpc('admin_catalogue_owners'),api.from('profiles').select('id,display_name').order('display_name').limit(300)]);
+        selected.ownerId = (ownersResult.data || []).find(item=>item.group_name==='listings' && item.record_id===String(selected.id))?.owner_id || '';
+        selected.sellerOptions = profileResult.data || [];
+      }
       content = editId ? (selected && !error && !legacy ? catalogueEditor(selected,group) : section('Record unavailable','<p>This record could not be opened.</p>'))
         : creation || (listing ? '' : `<nav class="admin-period admin-tabs" aria-label="Directory groups">${tabs}</nav>${strip}`) +
         (error ? '<p class="admin-notice">The catalogue could not connect to the database.</p>' : legacy && !listing ? '<p class="admin-notice">Adding profiles requires the directory listing migration.</p>' : '') +
@@ -2111,6 +2133,16 @@
       await unwrap(api.rpc('set_user_suspended',{p_user:button.dataset.suspend,p_suspended:suspend,p_reason:reason||null}));
       await start();
       setStatus(suspend ? 'Account suspended.' : 'Account reactivated.');
+    });
+    for (const select of root.querySelectorAll('[data-sample-owner]')) select.addEventListener('change',async()=>{
+      if (!select.value) { setStatus('Choose a seller account. Every listing needs an owner.',true); return; }
+      try {
+        await unwrap(api.rpc('admin_set_sample_listing_owner',{p_id:select.dataset.sampleOwner,p_owner:select.value}));
+        const name = select.selectedOptions[0].textContent;
+        const nameInput = select.form?.elements.sellerName;
+        if (nameInput && nameInput.value !== name) { nameInput.value = name; nameInput.removeAttribute('data-inherited'); setStatus('Seller account saved. The seller name now matches; click Save All Changes to show it on the website.'); }
+        else setStatus('Seller account saved.');
+      } catch (error) { setStatus(error.message || 'Could not change the seller account.',true); }
     });
     for (const node of root.querySelectorAll('[data-delete-listing]')) bind(`[data-delete-listing="${node.dataset.deleteListing}"]`,'click',async button=>{
       if (!typedConfirm(`Delete the listing "${button.dataset.title}"? Enquiries about it are deleted too.`)) return;
