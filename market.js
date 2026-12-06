@@ -142,6 +142,8 @@
     }).finally(() => { crmSync = null; });
   }
 
+  const typedConfirm = what => prompt(what+'\n\nThis permanently deletes the data and cannot be undone. Type DELETE to confirm.') === 'DELETE';
+
   function bind(selector, event, handler) {
     const element = root.querySelector(selector);
     if (!element) return;
@@ -763,6 +765,7 @@
     overview: 'Overview', listings: 'Listings', enquiries: 'Enquiries', directory: 'Directory',
     members: 'Users', reports: 'Reports', team: 'Team Access', audit: 'Audit Log', settings: 'Settings'
   };
+  const directoryNames = {carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
   const directoryChannels = [
     ['Customs Brokers','/directory/customs-brokers/','brokers'],
     ['Container Transport','/directory/container-transport/','carriers'],
@@ -1238,7 +1241,8 @@
       </div>
       ${reasonChecks()}<label>Note for the seller <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
       <p class="admin-sub">Created ${esc(date(row.created_at))}. Approve, request changes and archive keep working as before. Other status changes are recorded in the audit log.</p>
-      <div class="market-actions"><button class="btn">Apply Seller and Status</button></div></form>`) : '';
+      <div class="market-actions"><button class="btn">Apply Seller and Status</button></div></form>
+      <div class="market-actions"><button type="button" class="outline danger" data-delete-listing="${esc(row.id)}" data-title="${esc(row.title)}" data-after="${base}?view=listings">Delete this listing</button></div>`) : '';
     return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${statusPanel}${body}</div>`;
   }
 
@@ -1517,6 +1521,31 @@
           <div class="admin-report-grid">${reportBars('Enquiries by channel',enquiryRows,adminHref('enquiries'),'Open enquiries')}${reportBars('Published inventory by type',types,adminHref('listings'),'Open listings')}</div>` +
           section('Recent listing activity',activityTable(report.activity)) : reportUnavailable);
       }
+    } else if (view === 'members' && /^[0-9a-f-]{36}$/.test(query.get('user') || '')) {
+      const {data:detail,error:detailError} = await api.rpc('admin_user_detail',{p_id:query.get('user')});
+      if (detailError || !detail) {
+        content = section('User',`<p class="admin-notice">${detailError ? 'User details need the latest database update.' : 'That user no longer exists.'}</p><a href="${adminHref('members')}">Back to users</a>`);
+      } else {
+        const {account,profile,listings:userListings,directory:userDirectory,enquiries:counts} = detail;
+        window.marketDemo.apply((await catalogueRecords()).data || []);
+        const nameOf = row => window.marketDemo.all(row.group_name).find(record=>String(record.id)===row.record_id)?.name || row.label || row.record_id;
+        const title = profile?.display_name || account.email || 'User';
+        const locked = account.role !== 'Member' || account.id === user.id;
+        const field = (label,value) => `<div><span>${label}</span><strong>${esc(value || '—')}</strong></div>`;
+        content = `<p><a href="${adminHref('members')}">← Back to users</a></p>` + section(esc(title),
+          `<div class="admin-stat-strip">${field('Email',account.email)}${field('Role',account.role)}${field('Account',account.suspended?'Suspended':'Active')}${field('Email verified',account.verified?'Yes':'No')}${field('Joined',date(account.created_at))}${field('Last signed in',account.last_sign_in_at?date(account.last_sign_in_at):'Never')}</div>
+          <div class="admin-stat-strip">${field('Seller type',profile?.seller_type)}${field('Location',[profile?.city,profile?.state,profile?.postcode].filter(Boolean).join(', '))}${field('Mobile',profile?.mobile)}${field('Enquiries sent',counts?.sent)}${field('Enquiries received',counts?.received)}</div>
+          ${account.placeholder ? '<p class="admin-notice">Placeholder account for sample website content. It cannot sign in.</p>' : ''}`) +
+          section(`Listings · ${userListings.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userListings.map(item=>[
+            esc(item.title),esc(item.mode),esc(item.city+', '+item.state),esc(money.format(item.price)),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(String(item.status).replaceAll('_',' '))}</span>`,
+            `<a href="${recordEditHref('/admin/','listings',item.id)}">Edit</a> · <button type="button" class="text-btn danger" data-delete-listing="${esc(item.id)}" data-title="${esc(item.title)}">Delete</button>`]),'This user has no listings.')) +
+          section(`Directory profiles · ${userDirectory.length}`,adminTable(['Profile','Type','Status','Actions'],userDirectory.map(item=>[
+            esc(nameOf(item)),esc(directoryNames[item.group_name] || item.group_name),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'}</span>`,
+            `<a href="${recordEditHref('/admin/','demo',item.record_id,item.group_name)}">Edit profile</a>`]),'No directory profiles are linked to this user.')) +
+          section('Delete this user',locked ? `<p class="admin-sub">${account.id===user.id ? 'You cannot delete your own account.' : 'Remove this account\'s admin or reviewer access before deleting it.'}</p>` :
+            `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} listing${userListings.length===1?'':'s'}, plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>
+            <button type="button" class="outline danger" data-delete-user="${esc(account.id)}" data-name="${esc(title)}" data-listings="${userListings.length}">Delete user and listings</button>`);
+      }
     } else if (view === 'members') {
       const search = (query.get('q') || '').trim().slice(0,120);
       const pageNumber = Math.min(10000,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
@@ -1534,7 +1563,6 @@
         identityRows.push([name,'Seller',[...new Set(owned.map(record=>record.city+', '+record.state))].slice(0,2).join(' · '),`${owned.length} listing${owned.length===1?'':'s'}`,
           '<span class="admin-sub">Seller details are edited on each listing</span>',`<a href="/admin/?view=listings&seller=${encodeURIComponent(name)}">View listings</a>`]);
       }
-      const directoryNames = {carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
       for (const [, ,group] of directoryChannels) {
         for (const record of window.marketDemo.all(group)) {
           const owner = ownerOf.get(group+':'+record.id);
@@ -1562,8 +1590,9 @@
           `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${initials(member)}</span><span><strong>${esc(member.display_name || member.email || 'Account')}</strong><small class="admin-sub">${esc(member.display_name ? member.email : '')}</small></span></span>`,rolePill(member.role),
           `<span class="admin-pill" data-listing-status="${member.verified?'published':'pending'}">${member.verified ? 'Verified' : 'Unverified'}</span>`,
           member.suspended ? '<span class="admin-pill" data-listing-status="changes_requested">Suspended</span>' : '<span class="admin-pill" data-listing-status="published">Active</span>',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
-          [member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Reviewer access</a>` : '',
-            member.role !== 'Super admin' ? `<button type="button" class="text-btn" data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}">${member.suspended?'Reactivate':'Suspend'}</button>` : ''].filter(Boolean).join(' ') || '—'
+          [`<a href="${adminHref('members','&user='+encodeURIComponent(member.id))}">Profile and listings</a>`,member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Reviewer access</a>` : '',
+            member.role !== 'Super admin' ? `<button type="button" class="text-btn" data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}">${member.suspended?'Reactivate':'Suspend'}</button>` : '',
+            member.role === 'Member' && member.id !== user.id ? `<button type="button" class="text-btn danger" data-delete-user="${esc(member.id)}" data-name="${esc(member.display_name || member.email || 'this user')}">Delete</button>` : ''].filter(Boolean).join(' ') || '—'
         ]),'No matching accounts.') +
         `<nav class="admin-period" aria-label="User result pages">${pageNumber ? `<a href="${memberPage(pageNumber-1)}">Previous</a>` : ''}${members.length > 25 ? `<a href="${memberPage(pageNumber+1)}">Next</a>` : ''}</nav>`) : section('User accounts',reportUnavailable);
       content = searchForm + tabNav + (userTab==='accounts' ? strip + accounts : section('Sellers and providers on the website',
@@ -2082,6 +2111,21 @@
       await unwrap(api.rpc('set_user_suspended',{p_user:button.dataset.suspend,p_suspended:suspend,p_reason:reason||null}));
       await start();
       setStatus(suspend ? 'Account suspended.' : 'Account reactivated.');
+    });
+    for (const node of root.querySelectorAll('[data-delete-listing]')) bind(`[data-delete-listing="${node.dataset.deleteListing}"]`,'click',async button=>{
+      if (!typedConfirm(`Delete the listing "${button.dataset.title}"? Enquiries about it are deleted too.`)) return;
+      await unwrap(api.rpc('admin_delete_listing',{p_id:button.dataset.deleteListing,p_reason:'Deleted from admin'}));
+      if (button.dataset.after) { location.assign(button.dataset.after); return; }
+      await start();
+      setStatus('Listing deleted.');
+    });
+    for (const node of root.querySelectorAll('[data-delete-user]')) bind(`[data-delete-user="${node.dataset.deleteUser}"]`,'click',async button=>{
+      const extra = button.dataset.listings ? ` and their ${button.dataset.listings} listing${button.dataset.listings==='1'?'':'s'}` : ' and all their listings';
+      if (!typedConfirm(`Delete ${button.dataset.name}${extra}? Enquiries they sent are deleted too.`)) return;
+      await unwrap(api.rpc('admin_delete_user',{p_id:button.dataset.deleteUser,p_reason:'Deleted from admin'}));
+      if (query.get('user')) { location.assign(adminHref('members')); return; }
+      await start();
+      setStatus('User and listings deleted.');
     });
     for (const node of root.querySelectorAll('[data-deletion]')) bind(`[data-deletion="${node.dataset.deletion}"][data-action="${node.dataset.action}"]`,'click',async button=>{
       if (!confirm(button.dataset.action==='approved' ? 'Approve and suspend this account? Erasing data stays a manual step.' : 'Decline this request?')) return;

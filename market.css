@@ -96,3 +96,5 @@
 .admin-inline-form{display:flex;gap:.4rem;align-items:center;margin:0}
 .admin-inline-form input{min-width:12rem;margin:0}
 .admin-inline-form button{padding:.35rem .7rem;white-space:nowrap}
+.danger{color:#b3261e;border-color:#b3261e}
+button.text-btn.danger{border:0;background:none;text-decoration:underline;cursor:pointer}
