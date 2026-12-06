@@ -323,6 +323,8 @@ const brokers = [
       type:item.content?.kind || lot.type,
       finish:item.content?.colour || lot.finish,
       increment:Number(item.content?.increment) || lot.increment,
+      seller:{...lot.seller,...(item.content?.sellerType ? {type:item.content.sellerType} : {}),...(item.content?.sellerLocation ? {location:item.content.sellerLocation} : {}),...(item.content?.sellerAbout ? {about:item.content.sellerAbout} : {})},
+      reserve:item.content?.reserveAmount ? {...lot.reserve,status:lot.reserve.status==='No reserve'?'Reserve not met':lot.reserve.status,disclosedAmount:Number(item.content.reserveAmount)} : lot.reserve,
       specs:specsOf(item.content),
       description:item.content?.description || lot.description,
       condition:item.content?.conditionNotes || lot.condition,
@@ -409,7 +411,10 @@ const brokers = [
         content,
         ...(group === 'listings' ? {
           ...(content.size ? {size:content.size.replace(/ ?ft$/,'')} : {}),
-          ...Object.fromEntries(['condition','city','state'].filter(key=>content[key]).map(key=>[key,content[key]]))
+          ...Object.fromEntries(['condition','city','state'].filter(key=>content[key]).map(key=>[key,content[key]])),
+          ...(content.sellerName ? {sellerName:content.sellerName} : {}),
+          ...(content.startsAt ? {startsAt:content.startsAt+':00+08:00'} : {}),
+          ...(content.closesAt ? {closesAt:content.closesAt+':00+08:00'} : {})
         } : {}),
         ...(group !== 'listings' ? {
           ...(content.description ? {about:[content.description],overview:content.description} : {}),

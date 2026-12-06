@@ -602,17 +602,21 @@
       if (auction) facts.push(['Container type',info.type],['Colour',info.finish],['Lot number',window.marketDemo.auctionLotNumber(record.id)]);
       else if (info.hireTerm) facts.push(['Minimum hire',info.hireTerm]);
       const photos = auction ? window.marketDemo.auctionPhotos[record.id] : [[`admin-thumb-stock p${record.image}`,'Container cover photo']];
-      let extra = editorAccordion('Seller',comparisonFacts([['Seller name',record.sellerName]]));
+      const stored = record.content || {};
+      const field = (key,label,value,extraAttrs='') => `<label>${label}<input name="${key}" data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} value="${esc(value)}" ${extraAttrs}></label>`;
+      let extra = editorAccordion('Seller',`<div class="market-fields">${field('sellerName','Seller name',record.sellerName || '','maxlength="100"')}</div>`);
       if (auction) {
-        const formatDate = new Intl.DateTimeFormat('en-AU',{dateStyle:'full',timeStyle:'short',timeZone:record.timeZone});
-        extra = editorAccordion('Seller details',comparisonFacts([
-          ['Seller name',record.sellerName],['Seller type',info.seller.type],['Seller location',info.seller.location],['About the seller',info.seller.about]
-        ])) + editorAccordion('Auction schedule, reserve and activity',comparisonFacts([
-          ['Starts',formatDate.format(new Date(record.startsAt))],['Closes',formatDate.format(new Date(record.closesAt))],
-          ['Time zone',record.timeZone],['Bid increment',money.format(info.increment)],['Reserve status',info.reserve.status],
-          ['Published reserve',info.reserve.disclosedAmount == null ? null : money.format(info.reserve.disclosedAmount)],
-          ['Sample views',info.activity.views],['Sample watchers',info.activity.watchers]
-        ])) + editorAccordion('Bid history',adminTable(['Example bid','Amount'],info.steps.map((offset,index)=>[
+        const local = value => value ? String(value).slice(0,16) : '';
+        extra = editorAccordion('Seller details',`<div class="market-fields">${field('sellerName','Seller name',record.sellerName || '','maxlength="100"')}
+          <label>Seller type<select name="sellerType" data-content-field${Object.hasOwn(stored,'sellerType')?'':' data-inherited'}>${[...new Set(['Business seller','Private seller',info.seller.type])].map(value=>`<option${value===info.seller.type?' selected':''}>${esc(value)}</option>`).join('')}</select></label>
+          ${field('sellerLocation','Seller location',info.seller.location,'maxlength="100"')}</div>
+          <label>About the seller<textarea name="sellerAbout" data-content-field${Object.hasOwn(stored,'sellerAbout')?'':' data-inherited'} rows="3" maxlength="600">${esc(info.seller.about)}</textarea></label>`) +
+          editorAccordion('Auction schedule and reserve',`<div class="market-fields">
+          <label>Starts (${esc(record.timeZone || 'Australia/Perth')})<input type="datetime-local" name="startsAt" data-content-field${Object.hasOwn(stored,'startsAt')?'':' data-inherited'} value="${esc(local(record.startsAt))}"></label>
+          <label>Closes (${esc(record.timeZone || 'Australia/Perth')})<input type="datetime-local" name="closesAt" data-content-field${Object.hasOwn(stored,'closesAt')?'':' data-inherited'} value="${esc(local(record.closesAt))}"></label>
+          <label>Published reserve (AUD)<input type="number" min="1" step="1" name="reserveAmount" data-content-field${Object.hasOwn(stored,'reserveAmount')?'':' data-inherited'} value="${info.reserve.disclosedAmount ?? ''}"></label></div>`+
+          comparisonFacts([['Reserve status',info.reserve.status],['Sample views',info.activity.views],['Sample watchers',info.activity.watchers]])) +
+          editorAccordion('Bid history',adminTable(['Example bid','Amount'],info.steps.map((offset,index)=>[
           String(index+1),money.format(record.price-offset)
         ]),'No example bids.'));
       }
@@ -846,7 +850,11 @@
         `<button class="btn">${member?'Send Changes for Review':'Save All Changes'}</button>`}
       ${member&&!creating?'<span>The listing is hidden while an admin reviews your changes.</span>':''}</div></form>`
       : section('Listing submitted','<p>You can edit this page again after it is published, or edit a draft if changes are requested.</p>');
-    return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${body}</div>`;
+    const statusPanel = !member && row.id ? editorAccordion('Seller and status',comparisonFacts([['Seller',row.sellerName || 'Seller profile unavailable'],['Status',titleCase(row.status)],['Created',date(row.created_at)]]) +
+      (row.status==='pending' ? `<form data-review="${esc(row.id)}"><label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
+        <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form>`
+        : row.status==='published' ? `<p><button type="button" class="outline" data-archive="${esc(row.id)}">Archive listing</button></p>` : '')) : '';
+    return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${statusPanel}${body}</div>`;
   }
 
   function directoryCreation(group,member=false) {
@@ -966,6 +974,7 @@
     if (superadmin && view === 'listings' && editId) {
       const row = uuidPattern.test(editId) ? await unwrap(api.from('market_listings').select('*')
         .eq('id',editId).eq('demo',false).maybeSingle()) : null;
+      if (row) row.sellerName = (await unwrap(api.from('profiles').select('display_name').eq('id',row.owner_id).maybeSingle()))?.display_name || null;
       content = row ? await listingContentForm(row) : section('Listing unavailable','<p>This listing could not be found.</p>');
     } else if (view === 'overview') {
       const listings = api.from('market_listings');
@@ -1036,7 +1045,7 @@
       const tabDefs = [['review','Awaiting review',groups.review.length],['published','Published',groups.published.length],
         ...(superadmin ? [['drafts','Drafts and changes',groups.drafts.length],['archived','Archived',groups.archived.length],['samples','Sample listings',samples.length]] : [])];
       const requested = query.get('queue') === 'review' ? 'review' : query.get('tab');
-      const tab = tabDefs.some(([key])=>key===requested) ? requested : groups.review.length ? 'review' : 'published';
+      const tab = tabDefs.some(([key])=>key===requested) ? requested : groups.review.length ? 'review' : groups.published.length || !samples.length ? 'published' : 'samples';
       const filterParams = () => (typeFilter?'&type='+encodeURIComponent(typeFilter):'')+(sizeFilter?'&size='+encodeURIComponent(sizeFilter):'')+(conditionFilter?'&condition='+encodeURIComponent(conditionFilter):'')+
         (search?'&q='+encodeURIComponent(search):'')+(sellerSearch?'&seller='+encodeURIComponent(sellerSearch):'');
       const tabHref = key => adminHref('listings','&tab='+key+filterParams()+'&layout='+adminLayout);
