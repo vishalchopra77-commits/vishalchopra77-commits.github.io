@@ -386,6 +386,26 @@
     } catch { return note; }
   }
 
+  async function aiConnectionPanel() {
+    const result = await api.rpc('list_ai_tokens');
+    if (result.error) return section('Connect your AI assistant','<p class="admin-notice">AI connections need the latest database update (migration 031).</p>');
+    const url = config.supabaseUrl + '/functions/v1/cj-mcp';
+    const rows = (result.data || []).map(token=>{
+      const active = !token.revoked_at && new Date(token.expires_at) > new Date();
+      return [esc(token.name),`<code>${esc(token.prefix)}…</code>`,esc(date(token.created_at)),token.last_used_at ? esc(date(token.last_used_at)) : 'Never',
+        token.revoked_at ? 'Revoked' : active ? 'Active' : 'Expired',
+        active ? `<button type="button" class="text-btn" data-revoke-ai="${esc(token.id)}">Revoke</button>` : '—'];
+    });
+    return section('Connect your AI assistant',`<p>Let your own Claude read your Container Junction account and answer questions like “how many enquiries are new?” or “which of my listings are still pending?”. It can only <strong>read</strong>, and only what you can already see. Create a connection, then add it to Claude as a custom connector.</p>
+      <ol class="market-steps"><li>Create a connection below and copy the token. It is shown once.</li>
+      <li>In Claude, add a custom connector with this address: <code class="ai-url">${esc(url)}</code> and enter the token as the bearer token (API key) when asked.</li>
+      <li>In Claude Code: <code>claude mcp add --transport http container-junction ${esc(url)} --header "Authorization: Bearer YOUR_TOKEN"</code></li></ol>
+      <p class="market-note">ChatGPT connectors currently need a sign-in flow we do not offer yet, so they are not supported. Revoke a connection at any time and it stops working immediately.</p>
+      <form id="ai-token-create" class="market-inline-form"><label>Name this connection<input name="name" maxlength="60" required placeholder="My Claude"></label><button class="btn">Create connection</button></form>
+      <div id="ai-token-new" aria-live="polite"></div>
+      ${adminTable(['Name','Token','Created','Last used','Status','Action'],rows,'No AI connections yet.')}`);
+  }
+
   async function settingsPanel() {
     const deletion = await api.rpc('my_deletion_request');
     const state = deletion.error ? null : deletion.data;
@@ -395,6 +415,7 @@
       <label>Confirm new password<input type="password" name="confirm" minlength="10" autocomplete="new-password" required></label>
       <button class="btn">Change password</button></form>
       <div class="market-actions"><button class="outline" type="button" data-sign-out-everywhere>Sign out of all devices</button></div>`) +
+      await aiConnectionPanel() +
       section('Your data',`${unavailable}<p>Download a copy of your profile, listings and messages as a file.</p>
         <div class="market-actions"><button class="outline" type="button" id="market-export"${deletion.error?' disabled':''}>Download my data</button></div>`) +
       section('Delete my account',state==='open'
@@ -1838,7 +1859,7 @@
       content = section('Demo data',`<p>Install restores sample container listings and directory profiles to the website. Remove withdraws them from the website and keeps them available to reinstall.</p>
         <div class="market-actions"><button class="btn" type="button" data-demo-visibility="show">Install Demo Data</button><button class="outline" type="button" data-demo-visibility="hide">Remove Demo Data</button></div>`) +
         section('Website pages',adminTable(['Page','Preview'],[['Homepage','/'],['Container catalogue','/sea-containers/'],['Contact','/contact/'],['Terms and conditions','/terms/'],['Privacy policy','/privacy/']].map(([label,url])=>[label,`<a href="${url}">Open page ↗</a>`]),'') + '<p class="admin-notice">Page content is deployed from the site source.</p>');
-      content += await flagsPanel();
+      content += await flagsPanel() + await aiConnectionPanel();
     }
 
     const sections = Object.fromEntries(adminViews().map(key=>[key,adminSections[key]]));
@@ -2255,6 +2276,18 @@
     });
     bind('[data-sign-out-everywhere]','click',async ()=>{
       await unwrap(api.auth.signOut({scope:'global'}));
+      location.reload();
+    });
+    bind('#ai-token-create','submit',async form=>{
+      const created = await unwrap(api.rpc('create_ai_token',{p_name:form.elements.name.value}));
+      const holder = root.querySelector('#ai-token-new');
+      holder.innerHTML = `<div class="admin-notice"><p><strong>Copy your token now.</strong> For your security it will not be shown again.</p><p><code class="ai-token">${esc(created.token)}</code></p><button type="button" class="outline" data-copy-ai-token>Copy token</button></div>`;
+      holder.querySelector('[data-copy-ai-token]').addEventListener('click',async ()=>{ try { await navigator.clipboard.writeText(created.token); setStatus('Token copied.'); } catch { setStatus('Select the token and copy it by hand.',true); } });
+      form.reset();
+    });
+    for (const node of root.querySelectorAll('[data-revoke-ai]')) bind(`[data-revoke-ai="${node.dataset.revokeAi}"]`,'click',async button=>{
+      if (!confirm('Revoke this connection? Any AI using it will stop working immediately.')) return;
+      await unwrap(api.rpc('revoke_ai_token',{p_id:button.dataset.revokeAi}));
       location.reload();
     });
     bind('#market-export','click',async ()=>{
