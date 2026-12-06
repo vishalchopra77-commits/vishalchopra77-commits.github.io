@@ -448,7 +448,8 @@
     const group = query.get('group');
     const isDirectoryGroup = directoryChannels.some(([, ,key])=>key===group);
     if (role === 'superadmin') {
-      if ((view==='directory' || view==='demo') && isDirectoryGroup) return 'demo';
+      if (view==='directory' && !isDirectoryGroup && !query.has('new')) query.set('group',directoryChannels[0][2]);
+      if ((view==='directory' || view==='demo') && (isDirectoryGroup || (view==='directory' && !query.has('new')))) return 'demo';
       if ((view==='listings' || view==='demo') && group==='listings' && query.has('edit')) return 'demo';
       if (view==='demo') return 'listings';
     }
@@ -821,7 +822,7 @@
     const submenus = {
       listings: listingLinks,
       enquiries: enquiryLinks,
-      ...(staff ? {directory: [['Directory overview',href('directory')],...directoryChannels.map(([label,,group])=>[label,href('demo','&group='+group)])]} : {})
+      ...(staff ? {directory: [...directoryChannels.map(([label,,group])=>[label,href('demo','&group='+group)])]} : {})
     };
     const match = url => {
       const target = new URL(url,location.origin).searchParams;
@@ -1074,31 +1075,38 @@
         (!visibility || (visibility === 'featured' ? record.featured : visibility === 'hidden' ? record.hidden : !record.hidden)) &&
         [record.title || record.name, record.city || record.town, record.state, record.mode].join(' ').toLowerCase().includes(search.toLowerCase())
       );
-      const tabs = directoryChannels.map(([label,,key])=>`<a href="${adminHref('demo','&group='+key)}"${key===group?' aria-current="page"':''}>${label} · ${window.marketDemo.all(key).length}</a>`).join('');
+      const tabs = directoryChannels.map(([label,,key])=>`<a href="${adminHref('demo','&group='+key)}"${key===group?' aria-current="page"':''}>${label} <span class="admin-count">${window.marketDemo.all(key).length}</span></a>`).join('');
       const listing = group === 'listings';
+      const channelLabel = groups[group];
+      const stats = !listing && !editId && !query.has('new') ? (await api.rpc('market_admin_report',{p_days:30})).data : null;
+      const chips = values => { const list = (values || []).filter(Boolean); return list.length ? `<span class="admin-chips">${list.slice(0,3).map(value=>`<span>${esc(value)}</span>`).join('')}${list.length>3?`<span>+${list.length-3}</span>`:''}</span>` : '—'; };
+      const strip = !listing && !editId && !query.has('new') ? `<div class="admin-stat-strip">${[['Visible profiles',records.filter(record=>!record.hidden).length],['Hidden profiles',records.filter(record=>record.hidden).length],
+        ['Featured',records.filter(record=>!record.hidden && record.featured).length],['Enquiries · 30 days',stats ? stats.channels[channelLabel] || 0 : '—']].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>` : '';
       const recordRows = matching.map(record=>{
         const name = esc(record.title || record.name);
         const publicUrl = profilePublicUrl(group,record);
-        const edit = `<a class="outline" href="${recordEditHref('/admin/','demo',record.id,group)}">Edit page</a>`;
+        const edit = `<a href="${recordEditHref('/admin/','demo',record.id,group)}">Edit page</a>`;
+        const view = record.hidden ? '' : `<a href="${publicUrl}">View ↗</a> `;
+        const sub = listing ? '' : `<small class="admin-sub">${esc([record.companyType,record.route].filter(Boolean).join(' · '))}</small>`;
         return [
-          `<span class="admin-record-name">${adminPhoto(record,group)}${record.hidden?`<strong>${name}</strong>`:`<a href="${publicUrl}">${name}</a>`}</span>`,
+          `<span class="admin-record-name">${adminPhoto(record,group)}<span><strong>${name}</strong>${sub}</span></span>`,
           esc((record.city || record.town) + ', ' + record.state),
-          listing ? money.format(record.price) : esc(record.services.join(', ')),
-          `<span class="admin-pill">${record.hidden?'Hidden':'Published'}${record.featured?' · Featured':''}</span>`,edit
+          listing ? money.format(record.price) : chips(record.services),
+          `<span class="admin-pill" data-listing-status="${record.hidden?'hidden':'published'}">${record.hidden?'Hidden':'Published'}</span>${record.featured?' <span class="admin-pill admin-pill-featured">★ Featured</span>':''}`,view+edit
         ];
       });
       const groupUrl = adminHref('demo','&group='+group);
       const creation = !listing && query.has('new') ? directoryCreation(group) : '';
       const selected = editId && records.find(record=>String(record.id)===editId);
       content = editId ? (selected && !error && !legacy ? catalogueEditor(selected,group) : section('Record unavailable','<p>This record could not be opened.</p>'))
-        : creation || `<nav class="admin-period" aria-label="Directory groups">${tabs}</nav>` +
+        : creation || (listing ? '' : `<nav class="admin-period admin-tabs" aria-label="Directory groups">${tabs}</nav>${strip}`) +
         (error ? '<p class="admin-notice">The catalogue could not connect to the database.</p>' : legacy && !listing ? '<p class="admin-notice">Adding profiles requires the directory listing migration.</p>' : '') +
-        `<form class="admin-search workspace-filter" action="/admin/">
+        `<form class="admin-search workspace-filter admin-filter-compact" action="/admin/">
           <input type="hidden" name="view" value="directory"><input type="hidden" name="group" value="${group}"><input type="hidden" name="layout" value="${adminLayout}">
           <label>Search records<input type="search" name="q" value="${esc(search)}" maxlength="120"></label>
           <label>Visibility<select name="visibility">${[['','All records'],['visible','Visible'],['hidden','Hidden'],...(listing?[]:[['featured','Featured']])].map(([value,label])=>`<option value="${value}"${value===visibility?' selected':''}>${label}</option>`).join('')}</select></label>
           <button class="btn">Filter</button><a href="${groupUrl}&layout=${adminLayout}">Clear</a></form>` + layoutSwitch() +
-        section(groups[group],`<p class="admin-result-count">${matching.length} of ${records.length} records</p>` +
+        section(listing ? groups[group] : channelLabel + ' profiles',`<p class="admin-result-count">${matching.length} of ${records.length} profiles</p>` +
           adminRecords([listing?'Listing':'Provider','Location',listing?'Price':'Services','Status','Actions'],recordRows,'No records match these filters.'));
     } else if (view === 'audit') {
       const [log,requests] = await Promise.all([api.rpc('admin_audit_log',{p_limit:100,p_offset:0}),api.rpc('admin_deletion_requests')]);
@@ -1136,7 +1144,7 @@
       : view === 'directory' || (view === 'demo' && directoryGroup)
         ? `<a class="btn" href="${view==='directory'?adminHref('directory','&new=1'):adminHref('demo','&group='+directoryGroup[2]+'&new=1')}">Add Directory Listing</a>` : '';
     return workspaceShell({area:'Marketplace admin',roleLabel:currentRole,base:'/admin/',view,sections,href:adminHref,content,action,
-      heading:editId ? (directoryGroup ? 'Edit ' + directoryGroup[0] + ' Profile' : 'Edit Listing') : query.has('new') ? 'Add Directory Listing' : view==='demo' && directoryGroup ? directoryGroup[0] : sections[view]});
+      heading:editId ? (directoryGroup ? 'Edit ' + directoryGroup[0] + ' Profile' : 'Edit Listing') : query.has('new') ? 'Add Directory Listing' : view==='demo' && directoryGroup ? 'Directory' : sections[view]});
   }
 
   function activityTable(events) {

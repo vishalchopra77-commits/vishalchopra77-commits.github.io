@@ -314,3 +314,14 @@ body[data-market-page="admin"] .market-auth-card h2 { font-size:clamp(1.35rem,3v
 .admin-review-card form { margin-top:auto; padding:12px; background:#f1f5f8; border-radius:8px; }
 .admin-review-card textarea { width:100%; }
 .admin-review-card .market-actions { margin-top:8px; }
+
+/* Directory polish */
+.admin-filter-compact { grid-template-columns:minmax(220px,1.5fr) minmax(160px,.7fr) auto auto !important; }
+.admin-stat-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:0 0 16px; }
+.admin-stat-strip > div { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px 16px; box-shadow:0 2px 5px #10233309; }
+.admin-stat-strip span { display:block; font-size:.82rem; color:var(--text); font-weight:700; }
+.admin-stat-strip strong { display:block; font-size:1.6rem; color:var(--deep); }
+.admin-pill[data-listing-status="hidden"] { background:#e8ecef; color:#4b5d69; }
+.admin-pill-featured { background:#fff0d1; color:var(--deep); }
+td .admin-chips span, .workspace-record-card .admin-chips span { white-space:nowrap; }
+.admin-main td:last-child a { white-space:nowrap; margin-right:8px; }
