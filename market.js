@@ -7,6 +7,12 @@
   const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const listingId = uuidPattern.test(query.get('id') || '') ? query.get('id') : null;
   const modes = ['Buy Now','Hire','Auction'];
+  let pendingListingIds = new Set();
+  const pendingPill = id => pendingListingIds.has(id) ? ' <span class="admin-pill" data-listing-status="pending">Changes awaiting review</span>' : '';
+  async function loadPendingListings() {
+    const result = await api.rpc('my_listing_pending');
+    pendingListingIds = new Set((result.data || []).map(item=>item.listing_id));
+  }
   const channels = ['Contact Us','Container Transport','Container Inspection','Customs Brokers'];
   const states = ['WA','NSW','VIC','QLD','SA','TAS','NT','ACT'];
   // Choices for the listing form. Admins and sellers pick these instead of typing them.
@@ -432,11 +438,12 @@
         if (catalogueResult.data) window.marketDemo.apply(catalogueResult.data);
         sampleOwned = (mine.data || []).map(item=>window.marketDemo.all('listings').find(record=>String(record.id)===item.record_id)).filter(Boolean);
       }
+      if (!editing) await loadPendingListings();
       const sampleTable = adminTable(['Listing','Type','Status','Location','Action'],sampleOwned.map(record=>[
         `<strong>${esc(record.title)}</strong>`,esc(record.mode),`<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'} · Sample</span>`,esc(record.city+', '+record.state),
         record.hidden ? '—' : `<a href="${demoListingUrl(record)}">View listing ↗</a>`]),'');
       const table = records => adminTable(['Listing','Type','Status','Created','Action'],records.map(row=>[
-        `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>`,
+        `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}`,
         esc(date(row.created_at)),['draft','changes_requested'].includes(row.status)
           ? `<a href="/submit-listing/?id=${row.id}">Edit listing</a>` + (row.status==='changes_requested' ? ` <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>` : '')
           : row.status==='published' ? `<a href="${listingUrl(row.id)}">View listing ↗</a> <a href="${recordEditHref('/account/','listings',row.id)}">Edit page</a> <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
@@ -1278,6 +1285,15 @@
 
   async function listingContentForm(row,member=false,creating=false) {
     const base = member?'/account/':'/admin/';
+    // A published listing stays live while the owner's edits wait for review; editors see the proposed version.
+    let pending = null;
+    if (!creating && row.id && row.status==='published') {
+      const found = await api.rpc('my_listing_pending',{p_id:row.id});
+      pending = found.data?.[0] || null;
+    }
+    const liveRow = row;
+    if (member && pending) row = {...row,...pending.data,gallery:pending.gallery ?? row.gallery,photo_path:pending.gallery?.[0]?.path ?? row.photo_path,
+      country:pending.country || row.country,currency:pending.currency || row.currency,time_zone:pending.country ? pending.time_zone : row.time_zone,specs:pending.specs || row.specs};
     const canEdit = creating || ['draft','pending','published','changes_requested'].includes(row.status) && (!member || row.status==='published');
     const selected = (values,current) => [...new Set([...values,current].filter(Boolean))].map(value=>
       `<option${value===current?' selected':''}>${esc(value)}</option>`).join('');
@@ -1285,7 +1301,15 @@
     const rowCurrency = row.currency || (world() ? world().currencyFor(rowCountry) : 'AUD');
     const zone = row.time_zone || (world() ? world().zoneFor(rowCountry,row.state || profile?.state) : stateZones.WA);
     const dateInput = value => value ? isoToZonedInput(value,zone) : '';
-    const reserve = canEdit && row.id && row.mode==='Auction' ? await unwrap(api.rpc('my_listing_reserve',{p_id:row.id})) : null;
+    const reserve = member && pending ? pending.reserve : canEdit && row.id && row.mode==='Auction' ? await unwrap(api.rpc('my_listing_reserve',{p_id:row.id})) : null;
+    const changeLabels = [['title','Title'],['mode','Type'],['size','Size'],['kind','Container type'],['condition','Condition'],['price','Price'],['city','City'],['state','State or region'],['hire_term','Hire term'],['starts_at','Starts'],['closes_at','Closes'],['description','Description'],['pickup','Pickup notes']];
+    const changed = !member && pending ? changeLabels.filter(([key])=>String(pending.data[key] ?? '')!==String(liveRow[key] ?? '') && !(key==='price' && Number(pending.data.price)===Number(liveRow.price)) && !(['starts_at','closes_at'].includes(key) && Date.parse(pending.data[key])===Date.parse(liveRow[key]))) : [];
+    const shorten = value => { const text = String(value ?? '—'); return esc(text.length>90 ? text.slice(0,90)+'…' : text); };
+    const reviewPanel = !member && pending ? `<div class="admin-notice" data-listing-changes><strong>The owner sent changes for review.</strong> The website still shows the approved version. Saving the form below replaces the proposed changes.
+      <ul>${changed.map(([key,label])=>`<li><strong>${label}:</strong> ${shorten(liveRow[key])} → ${shorten(pending.data[key])}</li>`).join('')}${pending.gallery ? `<li><strong>Photos:</strong> ${pending.gallery.length} in the proposed gallery</li>` : ''}${pending.country ? `<li><strong>Country and currency:</strong> ${esc(pending.country)} · ${esc(pending.currency)}</li>` : ''}${pending.specs ? '<li><strong>Specifications</strong> were updated.</li>' : ''}</ul>
+      <label>Note <small>Optional</small><input data-listing-changes-note maxlength="2000"></label>
+      <div class="record-editor-actions"><button type="button" class="btn" data-review-listing="approve" data-id="${esc(row.id)}">Approve changes</button>
+      <button type="button" class="outline" data-review-listing="discard" data-id="${esc(row.id)}">Discard changes</button></div></div>` : '';
     const body = canEdit ? `<form class="record-editor-form" id="market-edit-page" data-create="${creating}" data-listing-id="${esc(row.id)}">
       ${editorAccordion('Listing basics',`<div class="market-fields">
         <label>Listing title<input name="title" value="${esc(row.title)}" minlength="5" maxlength="140" required></label>
@@ -1317,7 +1341,7 @@
       <div class="record-editor-actions">${creating?
         '<button class="outline" value="draft">Save Draft</button><button class="btn" value="submit">Send for Review</button>':
         `<button class="btn">${member?'Send Changes for Review':'Save All Changes'}</button>`}
-      ${member&&!creating?'<span>The listing is hidden while an admin reviews your changes.</span>':''}</div></form>`
+      ${member&&!creating?`<span>${pending?'Your changes are awaiting review. The live listing is unchanged until they are approved.':'Your listing stays live while an admin reviews your changes.'}</span>`:''}</div></form>`
       : section('Listing submitted','<p>You can edit this page again after it is published, or edit a draft if changes are requested.</p>');
     const statusLabels = [['draft','Draft'],['pending','Awaiting review'],['changes_requested','Changes requested'],['published','Published'],['archived','Archived']];
     const sellers = row.sellerOptions || [];
@@ -1331,7 +1355,7 @@
       <p class="admin-sub">Created ${esc(date(row.created_at))}. Approve, request changes and archive keep working as before. Other status changes are recorded in the audit log.</p>
       <div class="market-actions"><button class="btn">Apply Seller and Status</button></div></form>
       <div class="market-actions"><button type="button" class="outline danger" data-delete-listing="${esc(row.id)}" data-title="${esc(row.title)}" data-after="${base}?view=listings">Delete this listing</button></div>`) : '';
-    return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${statusPanel}${body}</div>`;
+    return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${reviewPanel}${statusPanel}${body}</div>`;
   }
 
   function directoryCreation(group,member=false) {
@@ -1508,6 +1532,7 @@
         superadmin ? catalogueRecords() : null,
         superadmin ? api.rpc('admin_catalogue_owners') : null
       ]);
+      await loadPendingListings();
       const sampleOwner = new Map((sampleOwnersResult?.data || []).filter(item=>item.group_name==='listings').map(item=>[item.record_id,item]));
       const ownerIds = [...new Set(rows.map(row=>row.owner_id))];
       const owners = matchingOwners || (ownerIds.length ? await unwrap(api.from('profiles').select('id,display_name').in('id',ownerIds)) : []);
@@ -1533,7 +1558,7 @@
       const specs = row => [sizeText(row.size),row.condition].filter(Boolean).join(' · ') + (row.mode==='Auction' && row.closes_at ? ` · closes ${date(row.closes_at)}` : '');
       const thumb = row => row.photo_path ? adminPhoto(row) : '<span class="admin-thumb admin-thumb-empty" aria-hidden="true"></span>';
       const sellerName = row => esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable');
-      const statusPill = row => `<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>`;
+      const statusPill = row => `<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}`;
       const rowActions = row => {
         const links = [];
         if (row.status==='published') links.push(`<a href="${listingUrl(row.id)}">View ↗</a>`);
@@ -2226,6 +2251,14 @@
         if (nameInput && nameInput.value !== name) { nameInput.value = name; nameInput.removeAttribute('data-inherited'); setStatus('Seller account saved. The seller name now matches; click Save All Changes to show it on the website.'); }
         else setStatus('Seller account saved.');
       } catch (error) { setStatus(error.message || 'Could not change the seller account.',true); }
+    });
+    for (const node of root.querySelectorAll('[data-review-listing]')) bind(`[data-review-listing="${node.dataset.reviewListing}"]`,'click',async button=>{
+      const approve = button.dataset.reviewListing === 'approve';
+      if (!approve && !confirm('Discard the proposed changes? The owner keeps the approved listing.')) return;
+      const note = root.querySelector('[data-listing-changes-note]')?.value.trim() || null;
+      await unwrap(api.rpc('review_listing_changes',{p_id:button.dataset.id,p_approve:approve,p_note:note}));
+      await start();
+      setStatus(approve ? 'Changes approved and published.' : 'Changes discarded.');
     });
     for (const node of root.querySelectorAll('[data-review-profile]')) bind(`[data-review-profile="${node.dataset.reviewProfile}"]`,'click',async button=>{
       const approve = button.dataset.reviewProfile === 'approve';
