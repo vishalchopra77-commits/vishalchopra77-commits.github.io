@@ -396,3 +396,5 @@
 .cj-region-panel label{display:grid;gap:.25rem;font-weight:600}
 .cj-region-panel p{margin:0;font-size:.8rem;font-weight:400}
 .cj-footer-region{background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0}
+.stock-badge { display: inline-block; margin: 0 0 .4rem; padding: .15rem .55rem; border-radius: 999px; background: #fff4d6; color: #7a4b00; font-size: .85rem; font-weight: 700; }
+.stock-note { border-left: 4px solid #e0a100; background: #fff9e8; padding: .6rem .8rem; }

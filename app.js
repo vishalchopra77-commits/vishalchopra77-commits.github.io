@@ -68,13 +68,22 @@ function startAuctionClocks() {
 
 const escapeCard = value => String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 
+function incomingLabel(item) {
+  const stock = item.specs?.stock, arrival = item.specs?.arrival;
+  if (!stock || stock === 'In stock' || !/^\d{4}-\d{2}-\d{2}$/.test(arrival || '')) return '';
+  const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  if (arrival <= today) return '';
+  const [y,m,d] = arrival.split('-').map(Number);
+  return `${stock === 'Pre-sale' ? 'Pre-sale' : 'In transit'} · arriving ${new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(Date.UTC(y,m-1,d)))}`;
+}
+
 function publishedCard(item) {
   const auction=item.mode==='Auction';
   const label=auction?'Opening bid':item.mode==='Hire'?'per week':'Fixed price';
   return `<article class="card">
     <div class="photo published-card-photo" data-cover-path="${escapeCard(item.photo_path)}" role="img" aria-label="${escapeCard(item.title)}"><span class="tag ${auction?'auction':item.mode==='Hire'?'hire':''}" ${auction?'data-auction-status':''}>${escapeCard(item.mode)}</span></div>
     ${auction?`<div class="auction-card-schedule"><p class="auction-card-start"><strong>Starts</strong> <time datetime="${item.startsAt}">${auctionTime(item,item.startsAt,true)}</time></p>${auctionClock(item)}</div>`:''}
-    <div class="card-body"><h3>${escapeCard(item.title)}</h3><p class="card-meta">${escapeCard(item.city)}, ${escapeCard(item.state)} · ${escapeCard(item.condition)}</p>
+    <div class="card-body"><h3>${escapeCard(item.title)}</h3><p class="card-meta">${escapeCard(item.city)}, ${escapeCard(item.state)} · ${escapeCard(item.condition)}</p>${incomingLabel(item) ? `<p class="stock-badge">${escapeCard(incomingLabel(item))}</p>` : ''}
     <p class="pricing">${priceText(item)} <small>${label}</small></p>
     <div class="auction-card-actions"><a class="btn listing-action" href="/market/listing/?id=${encodeURIComponent(item.id)}">${auction?'View Auction':'View Details'}</a>${auction?`<button type="button" class="outline" data-reminder-lot="${escapeCard(item.id)}">Remind Me</button>`:''}</div></div>
   </article>`;
@@ -227,6 +236,7 @@ if (filters) {
     const tags = Object.entries(state).filter(([, value]) => value.trim());
     const query = state.q.trim().toLowerCase();
     const found = [...published,...inventory].filter(item => ['size', 'condition', 'category', 'state', 'mode', 'country'].every(key => !state[key] || (key === 'country' ? (item.country || 'AU') : item[key]) === state[key]) &&
+      (!state.availability || (state.availability === 'Arriving soon') === Boolean(incomingLabel(item))) &&
       (!query || `${item.title} ${item.city} ${item.state}`.toLowerCase().includes(query)));
     if (sort.value === 'size') found.sort((a, b) => Number(a.size) - Number(b.size));
     if (sort.value === 'recent') found.sort((a,b)=>(Date.parse(b.created_at)||Number(b.id))-(Date.parse(a.created_at)||Number(a.id)));

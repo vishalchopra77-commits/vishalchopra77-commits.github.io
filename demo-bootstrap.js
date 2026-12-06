@@ -18,7 +18,7 @@
   if (config?.supabaseUrl && config.publishableKey && document.querySelector('#filters #filter-title, #filters [name="mode"]')) {
     try {
       const params=new URLSearchParams({
-        select:'id,title,mode,size,kind,condition,price,city,state,country,currency,time_zone,starts_at,closes_at,created_at,photo_path',
+        select:'id,title,mode,size,kind,condition,price,city,state,country,currency,time_zone,starts_at,closes_at,created_at,photo_path,specs',
         status:'eq.published',demo:'eq.false',order:'created_at.desc',limit:'100'
       });
       const response=await fetch(config.supabaseUrl+'/rest/v1/market_listings?'+params,{

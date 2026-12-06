@@ -8,6 +8,17 @@
   const listingId = uuidPattern.test(query.get('id') || '') ? query.get('id') : null;
   const modes = ['Buy Now','Hire','Auction'];
   let pendingListingIds = new Set();
+  const stockChoices = ['In stock','In transit','Pre-sale'];
+  const dayText = value => { const [y,m,d] = String(value).split('-').map(Number); return new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(Date.UTC(y,m-1,d))); };
+  const todayIso = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`; };
+  // Returns {label,arrived}: label for a container that has not arrived yet, arrived when its date has passed.
+  function stockInfo(specs) {
+    const stock = specs?.stock, arrival = specs?.arrival;
+    if (!stock || stock === 'In stock' || !arrival) return null;
+    if (arrival <= todayIso()) return {arrived:true,label:''};
+    return {arrived:false,label:`${stock === 'Pre-sale' ? 'Pre-sale' : 'In transit'} · arriving ${dayText(arrival)}`};
+  }
+  const stockPill = row => { const info = stockInfo(row.specs); return !info ? '' : info.arrived ? ' <span class="admin-pill" data-listing-status="pending">Arrival date passed: update stock status</span>' : ` <span class="admin-pill">${esc(info.label)}</span>`; };
   const pendingPill = id => pendingListingIds.has(id) ? ' <span class="admin-pill" data-listing-status="pending">Changes awaiting review</span>' : '';
   async function loadPendingListings() {
     const result = await api.rpc('my_listing_pending');
@@ -27,7 +38,7 @@
     features:['Valid CSC plate','Forklift pockets','Lockable lockbox','Ventilation','Power and lighting','Shelving fitted','Insulated','Recently repainted','Container number visible','Photos show the actual unit'],
     handling:['Delivery available','Pickup welcome','Inspection welcome','Forklift on site','Truck access for semi-trailers','Open weekdays only']
   };
-  const specLabels = {colour:'Colour',doors:'Doors',floor:'Floor',grade:'Grade',age:'Age',gst:'GST',availability:'Availability',billing:'Billing',bond:'Bond',increment:'Bid increment'};
+  const specLabels = {colour:'Colour',doors:'Doors',floor:'Floor',grade:'Grade',age:'Age',gst:'GST',availability:'Availability',billing:'Billing',bond:'Bond',increment:'Bid increment',stock:'Stock status',arrival:'Expected arrival'};
   const modeSpecs = {
     'Buy Now':{selects:[],terms:['Price negotiable','Deposit accepted','Multiple units available','Pickup within 7 days']},
     Hire:{selects:[['availability','Availability',['Available now','Within 1 week','Within 2 weeks','Made to order']],['billing','Billing',['Weekly','Fortnightly','Monthly']],['bond','Bond',['No bond','One week bond','Four weeks bond']]],
@@ -422,7 +433,7 @@
         ]),'You have no directory profiles yet. Choose Add Directory Profile to create one.')+'<p class="market-note">A new profile stays hidden until our team approves it, usually within 1 business day. Once it is published, it stays live while we review your changes.</p>');
       }
     } else {
-      const listings = () => api.from('market_listings').select('id,title,mode,status,created_at,size,kind,condition,price,currency,country,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
+      const listings = () => api.from('market_listings').select('id,title,mode,status,created_at,size,kind,condition,price,currency,country,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery,specs,owner_id')
         .eq('owner_id',user.id).eq('demo',false).order('created_at',{ascending:false});
       const statusFilter = ['draft','pending','changes_requested','published','archived'].includes(query.get('status')) ? query.get('status') : '';
       let request = listings();
@@ -443,7 +454,7 @@
         `<strong>${esc(record.title)}</strong>`,esc(record.mode),`<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'} · Sample</span>`,esc(record.city+', '+record.state),
         record.hidden ? '—' : `<a href="${demoListingUrl(record)}">View listing ↗</a>`]),'');
       const table = records => adminTable(['Listing','Type','Status','Created','Action'],records.map(row=>[
-        `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}`,
+        `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}${stockPill(row)}`,
         esc(date(row.created_at)),(['draft','changes_requested'].includes(row.status)
           ? `<a href="/submit-listing/?id=${row.id}">Edit listing</a>` + (row.status==='changes_requested' ? ` <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>` : '')
           : row.status==='published' ? `<a href="${listingUrl(row.id)}">View listing ↗</a> <a href="${recordEditHref('/account/','listings',row.id)}">Edit page</a> <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
@@ -543,7 +554,12 @@
         else if (start-new Date()<172800000) warnings.push('Review can take a business day. Open the auction at least 2 days from now so it can still start on time.');
       }
     }
-    if (!Object.values(collectSpecs(form,mode)).some(value=>Array.isArray(value)?value.length:value)) warnings.push('Add container specifications (colour, doors, floor, grade) so buyers can compare.');
+    const stockSpecs = collectSpecs(form,mode);
+    if (stockSpecs.stock && stockSpecs.stock !== 'In stock') {
+      if (!stockSpecs.arrival) errors.push('Add the expected arrival date for an in-transit or pre-sale container.');
+      else if (stockSpecs.arrival <= todayIso()) warnings.push('The arrival date is today or in the past. Change the stock status to In stock if the container has arrived.');
+    }
+    if (!Object.entries(collectSpecs(form,mode)).some(([key,value])=>key!=='stock' && key!=='arrival' && (Array.isArray(value)?value.length:value))) warnings.push('Add container specifications (colour, doors, floor, grade) so buyers can compare.');
     if (form.elements.authority && !form.elements.authority.checked) errors.push('Confirm you have authority to list this container.');
     return {errors,warnings};
   }
@@ -1270,7 +1286,9 @@
     const own = specs || {};
     const modeGroup = ([key,config]) => `<div data-spec-mode="${key}" hidden><div class="market-fields">${config.selects.map(([name,label,values])=>specSelect(name,label,values,own[name])).join('')}</div>
       ${specChecks('terms',key==='Hire'?'Hire terms':key==='Auction'?'Auction terms':'Sale terms',config.terms,own.terms || [])}</div>`;
-    return `<div class="market-fields">${['colour','doors','floor','grade','age','gst'].map(name=>specSelect(name,specLabels[name],specChoices[name],own[name])).join('')}</div>
+    const stockBlock = `<div class="market-fields stock-fields"><label>Stock status<select name="spec_stock">${stockChoices.map(value=>`<option${(own.stock||'In stock')===value?' selected':''}>${value}</option>`).join('')}</select></label>
+      <label>Expected arrival date <small>Only for in transit or pre-sale. Buyers see it on the listing.</small><input type="date" name="spec_arrival" value="${esc(own.arrival||'')}" min="${todayIso()}"></label></div>`;
+    return `${stockBlock}<div class="market-fields">${['colour','doors','floor','grade','age','gst'].map(name=>specSelect(name,specLabels[name],specChoices[name],own[name])).join('')}</div>
       ${specChecks('features','Features',specChoices.features,own.features || [])}${specChecks('handling','Delivery, pickup and access',specChoices.handling,own.handling || [])}
       ${Object.entries(modeSpecs).map(modeGroup).join('')}`;
   }
@@ -1537,7 +1555,7 @@
       const pageNumber = Math.min(400,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
       const matchingOwners = sellerSearch ? await unwrap(api.from('profiles').select('id,display_name')
         .ilike('display_name','%'+sellerSearch+'%')) : null;
-      let request = api.from('market_listings').select('id,title,mode,status,demo,city,state,country,currency,price,photo_path,owner_id,description,pickup,size,condition,hire_term,starts_at,closes_at,created_at')
+      let request = api.from('market_listings').select('id,title,mode,status,demo,city,state,country,currency,price,photo_path,owner_id,description,pickup,size,condition,hire_term,starts_at,closes_at,created_at,specs')
         .in('status',!superadmin ? ['pending','published'] : ['pending','published','draft','changes_requested','archived']).order('created_at',{ascending:false}).limit(200);
       if (typeFilter) request = request.eq('mode',typeFilter);
       if (sizeFilter) request = request.eq('size',sizeFilter);
@@ -1572,7 +1590,7 @@
         (search?'&q='+encodeURIComponent(search):'')+(sellerSearch?'&seller='+encodeURIComponent(sellerSearch):'');
       const tabHref = key => adminHref('listings','&tab='+key+filterParams()+'&layout='+adminLayout);
       const priceLabel = row => nativeMoney(row.price,row) + (row.mode==='Hire' ? ' per week' : row.mode==='Auction' ? ' opening bid' : '');
-      const specs = row => [sizeText(row.size),row.condition].filter(Boolean).join(' · ') + (row.mode==='Auction' && row.closes_at ? ` · closes ${date(row.closes_at)}` : '');
+      const specs = row => [sizeText(row.size),row.condition].filter(Boolean).join(' · ') + (row.mode==='Auction' && row.closes_at ? ` · closes ${date(row.closes_at)}` : '') + (stockInfo(row.specs)?.label ? ` · ${stockInfo(row.specs).label}` : '');
       const thumb = row => row.photo_path ? adminPhoto(row) : '<span class="admin-thumb admin-thumb-empty" aria-hidden="true"></span>';
       const sellerName = row => esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable');
       const statusPill = row => `<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}`;
@@ -1875,10 +1893,12 @@
 
   function publicSpecs(row) {
     const specs = row.specs || {};
-    const facts = [['Size',row.size],['Type',row.kind],['Condition',row.condition],...Object.keys(specLabels).filter(key=>specs[key]).map(key=>[specLabels[key],key==='increment'?'$'+specs[key]+' AUD':specs[key]]),
+    const facts = [['Size',row.size],['Type',row.kind],['Condition',row.condition],...Object.keys(specLabels).filter(key=>specs[key] && !(key==='stock' && specs.stock==='In stock') && !(key==='arrival' && stockInfo(specs)?.arrived)).map(key=>[specLabels[key],key==='increment'?'$'+specs[key]+' AUD':key==='arrival'?dayText(specs[key]):specs[key]]),
       ...(row.mode==='Hire' && row.hire_term ? [['Minimum hire',row.hire_term]] : []),['Location',row.city+', '+row.state]];
     const chips = (title,list) => list?.length ? `<h3>${title}</h3><ul class="listing-chips">${list.map(item=>`<li>${esc(item)}</li>`).join('')}</ul>` : '';
-    return `<dl class="listing-facts">${facts.filter(([,value])=>value).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` +
+    const incoming = stockInfo(specs);
+    const banner = incoming && !incoming.arrived ? `<p class="market-note stock-note"><strong>${esc(incoming.label)}.</strong> This container has not arrived yet. Send an enquiry to reserve it; the seller will confirm timing and next steps.</p>` : '';
+    return banner + `<dl class="listing-facts">${facts.filter(([,value])=>value).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` +
       chips('Features',specs.features) + chips('Delivery, pickup and access',specs.handling) + chips(row.mode==='Hire'?'Hire terms':row.mode==='Auction'?'Auction terms':'Sale terms',specs.terms);
   }
 
