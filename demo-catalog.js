@@ -293,6 +293,21 @@ const brokers = [
       {initial: 'JS', rating: 4, type: 'Photo report', quote: 'The notes made it easy to compare the two units we were considering.'}
     ];
 
+  const specLabels = {colour:'Colour',doors:'Doors',floor:'Floor',grade:'Grade',age:'Age',gst:'GST',availability:'Availability',billing:'Billing',bond:'Bond'};
+  function specsOf(content) {
+    const own = content || {};
+    const list = key => { try { const value = JSON.parse(own[key] || '[]'); return Array.isArray(value) ? value : []; } catch { return []; } };
+    return {...Object.fromEntries(Object.keys(specLabels).filter(key=>own[key]).map(key=>[key,own[key]])),features:list('features'),handling:list('handling'),terms:list('terms')};
+  }
+  const escapeHtml = value => String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  function specRows(specs) {
+    return Object.keys(specLabels).filter(key=>specs[key]).map(key=>`<div><dt>${specLabels[key]}</dt><dd>${escapeHtml(specs[key])}</dd></div>`).join('');
+  }
+  function specChips(specs,termsTitle) {
+    const chips = (title,items) => items.length ? `<h3>${title}</h3><ul class="listing-chips">${items.map(item=>`<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '';
+    return chips('Features',specs.features) + chips('Delivery, pickup and access',specs.handling) + chips(termsTitle,specs.terms);
+  }
+
   function auctionInfo(item) {
   const [type, finish, description] = specialtyLots[item.id] || [];
   const lot = lots[item.id] || {
@@ -305,6 +320,10 @@ const brokers = [
   };
     return {
       ...lot,
+      type:item.content?.kind || lot.type,
+      finish:item.content?.colour || lot.finish,
+      increment:Number(item.content?.increment) || lot.increment,
+      specs:specsOf(item.content),
       description:item.content?.description || lot.description,
       condition:item.content?.conditionNotes || lot.condition,
       pickup:item.content?.pickup || lot.pickup
@@ -313,7 +332,9 @@ const brokers = [
 
   function fixedInfo(item) {
     return {
-      hireTerm:item.mode==='Hire'?'4 weeks':'',
+      hireTerm:item.mode==='Hire'?(item.content?.hireTerm || '4 weeks'):'',
+      kind:item.content?.kind || '',
+      specs:specsOf(item.content),
       description:item.content?.description || (item.mode==='Hire'
         ? 'This sample shows a container offered for temporary storage. Ask the supplier about availability, the hire period and any fees for delivery and collection.'
         : 'This sample shows a container for sale at a fixed price. Ask the seller about the door seals, flooring, roof condition and any delivery charges before buying.'),
@@ -386,6 +407,10 @@ const brokers = [
       return {
         ...record,
         content,
+        ...(group === 'listings' ? {
+          ...(content.size ? {size:content.size.replace(/ ?ft$/,'')} : {}),
+          ...Object.fromEntries(['condition','city','state'].filter(key=>content[key]).map(key=>[key,content[key]]))
+        } : {}),
         ...(group !== 'listings' ? {
           ...(content.description ? {about:[content.description],overview:content.description} : {}),
           ...(content.coverage ? {coverage:content.coverage} : {}),
@@ -401,5 +426,5 @@ const brokers = [
       };
     });
   }
-  window.marketDemo = {all, apply, auctionInfo, fixedInfo, directoryInfo, directoryGallery, showDirectoryPhoto, auctionPhotos, auctionLotNumber, carrierAbout, carrierPhotos, brokerPhotos, inspectorPhotos, sampleReviews, brokerReviews, inspectorReviews, visible: group => all(group).filter(record => !record.hidden)};
+  window.marketDemo = {specRows, specChips, specsOf, all, apply, auctionInfo, fixedInfo, directoryInfo, directoryGallery, showDirectoryPhoto, auctionPhotos, auctionLotNumber, carrierAbout, carrierPhotos, brokerPhotos, inspectorPhotos, sampleReviews, brokerReviews, inspectorReviews, visible: group => all(group).filter(record => !record.hidden)};
 })();

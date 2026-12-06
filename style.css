@@ -381,3 +381,11 @@
 .sample-listing-panel dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; }
 .sample-listing-panel dd { margin: 0; }
 @media (max-width: 720px) { .sample-listing-grid { grid-template-columns: 1fr; } }
+
+/* Sample listing specifications */
+.listing-chips { list-style:none; padding:0; margin:6px 0 14px; display:flex; flex-wrap:wrap; gap:6px; }
+.listing-chips li { background:#e4eff6; color:#22475e; border-radius:100px; padding:3px 11px; font-size:.85rem; font-weight:650; }
+.sample-listing-panel .auction-specs { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:14px 0; }
+.sample-listing-panel .auction-specs div { background:#f1f5f8; border-radius:8px; padding:8px 10px; }
+.sample-listing-panel .auction-specs dt { font-size:.78rem; }
+.sample-listing-panel .auction-specs dd { margin:2px 0 0; font-weight:700; }

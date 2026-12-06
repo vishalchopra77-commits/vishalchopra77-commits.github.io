@@ -560,6 +560,34 @@
       `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
   }
 
+  // Editable specification block for sample listings. Values are stored in the record's content.
+  function sampleSpecsEditor(record,info,auction) {
+    const content = record.content || {};
+    const select = (key,label,values,current) => `<label>${label}<select name="${key}" data-content-field${Object.hasOwn(content,key)?'':' data-inherited'}>
+      <option value="">Select</option>${[...new Set([...values,current].filter(Boolean))].map(value=>`<option${value===current?' selected':''}>${esc(value)}</option>`).join('')}</select></label>`;
+    const checks = (key,legend,values) => {
+      const current = window.marketDemo.specsOf(content)[key];
+      return `<fieldset class="spec-checks" data-listing-choice="${key}"><legend>${legend}</legend>${[...new Set([...values,...current])].map(value=>
+        `<label><input type="checkbox" value="${esc(value)}"${current.includes(value)?' checked':''}> ${esc(value)}</label>`).join('')}</fieldset>`;
+    };
+    const own = window.marketDemo.specsOf(content);
+    const mode = modeSpecs[record.mode];
+    return `<p class="admin-sub">Listing type: <strong>${esc(record.mode)}</strong>. The type of a sample listing is fixed because its page and schedule depend on it. Create a real listing to use a different type.</p>
+      <div class="market-fields">
+        ${select('size','Container size',['10 ft','20 ft','40 ft'],record.size+' ft')}
+        ${select('condition','Condition',['New','Used'],record.condition)}
+        ${select('kind','Container type',types,auction ? info.type : content.kind)}
+        ${select('colour','Colour',specChoices.colour,auction ? info.finish : own.colour)}
+        <label>Pickup suburb or city<input name="city" maxlength="100" data-content-field${Object.hasOwn(content,'city')?'':' data-inherited'} value="${esc(record.city)}"></label>
+        ${select('state','State or territory',states,record.state)}
+        ${record.mode==='Hire' ? select('hireTerm','Minimum hire term',hireTerms,info.hireTerm) : ''}
+        ${['doors','floor','grade','age','gst'].map(key=>select(key,specLabels[key],specChoices[key],own[key])).join('')}
+        ${mode.selects.map(([key,label,values])=>select(key,label,values,key==='increment' ? String(info.increment || '') : own[key])).join('')}
+      </div>
+      ${checks('features','Features',specChoices.features)}${checks('handling','Delivery, pickup and access',specChoices.handling)}
+      ${checks('terms',record.mode==='Hire'?'Hire terms':record.mode==='Auction'?'Auction terms':'Sale terms',mode.terms)}`;
+  }
+
   function galleryPreview(photos,group) {
     return `<ul class="editor-gallery">${photos.map(([style,label],index)=>`<li>
       <span class="admin-thumb ${style || `admin-thumb-${group} p${index+1}`}" aria-hidden="true"></span>
@@ -588,7 +616,7 @@
           String(index+1),money.format(record.price-offset)
         ]),'No example bids.'));
       }
-      return editorAccordion('Listing specifications',comparisonFacts(facts)) + editorAccordion('Listing photos',galleryPreview(photos,group)) + extra;
+      return editorAccordion('Listing specifications',sampleSpecsEditor(record,info,auction)) + editorAccordion('Listing photos',galleryPreview(photos,group)) + extra;
     }
     if(record.live) return '';
     const info = window.marketDemo.directoryInfo(group,record);
@@ -1472,6 +1500,10 @@
         const content = Object.fromEntries([...element.querySelectorAll('[data-content-field]')]
           .filter(field=>!field.hasAttribute('data-inherited') || field.value!==(field.tagName==='SELECT'?[...field.options].find(option=>option.defaultSelected)?.value:field.defaultValue))
           .map(field=>[field.name,field.value.trim()]).filter(([,value])=>value));
+        for (const fieldset of element.querySelectorAll('[data-listing-choice]')) {
+          const picked = [...fieldset.querySelectorAll('input:checked')].map(box=>box.value);
+          if (picked.length) content[fieldset.dataset.listingChoice] = JSON.stringify(picked);
+        }
         if(gallery) {
           const current = window.marketDemo.all(element.dataset.group).find(row=>row.id===element.dataset.catalogueContent);
           for(const picker of element.querySelectorAll('[data-directory-choice]')) {

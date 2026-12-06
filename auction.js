@@ -43,7 +43,7 @@ if (!auctionItem) {
     <div class="auction-detail-layout">
     <div class="auction-detail-column">
       <nav class="auction-sections" aria-label="Listing sections">${sections.map(([id, title]) => `<a href="#${id}">${title}</a>`).join('')}</nav>
-      <section id="auction-details" aria-labelledby="auction-details-heading">${sectionTitle('auction-details', 'Container Details')}<p>${lot.description}</p><dl class="auction-specs"><div><dt>Size</dt><dd>${auctionItem.size} ft</dd></div><div><dt>Type</dt><dd>${lot.type}</dd></div><div><dt>Condition</dt><dd>${auctionItem.condition}</dd></div><div><dt>Colour</dt><dd>${lot.finish}</dd></div><div><dt>Location</dt><dd>${auctionItem.city}, ${auctionItem.state}</dd></div></dl><h3>Condition notes</h3><p>${lot.condition}</p></section>
+      <section id="auction-details" aria-labelledby="auction-details-heading">${sectionTitle('auction-details', 'Container Details')}<p>${lot.description}</p><dl class="auction-specs"><div><dt>Size</dt><dd>${auctionItem.size} ft</dd></div><div><dt>Type</dt><dd>${lot.type}</dd></div><div><dt>Condition</dt><dd>${auctionItem.condition}</dd></div><div><dt>Colour</dt><dd>${lot.finish}</dd></div><div><dt>Location</dt><dd>${auctionItem.city}, ${auctionItem.state}</dd></div>${window.marketDemo.specRows(lot.specs)}</dl>${window.marketDemo.specChips(lot.specs,'Auction terms')}<h3>Condition notes</h3><p>${lot.condition}</p></section>
       <section id="auction-seller" aria-labelledby="auction-seller-heading">${sectionTitle('auction-seller', 'Seller Details')}
         <div class="auction-seller-panel">
           <span class="tag">${lot.seller.type}</span><h3>${auctionItem.sellerName}</h3><p>${lot.seller.location} · Sample seller</p><p>${lot.seller.about}</p>

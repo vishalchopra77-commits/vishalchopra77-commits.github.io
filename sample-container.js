@@ -20,14 +20,14 @@ if (!sample) {
         <h1>${sample.title}</h1>
         <p>${sample.city}, ${sample.state}</p>
         <p class="pricing">${priceText(sample)} <small>${hire ? 'per week' : 'fixed price'}</small></p>
-        <dl><dt>Size</dt><dd>${sample.size} ft</dd><dt>Condition</dt><dd>${sample.condition}</dd>${hire ? `<dt>Example minimum hire</dt><dd>${info.hireTerm}</dd>` : ''}</dl>
+        <dl><dt>Size</dt><dd>${sample.size} ft</dd><dt>Condition</dt><dd>${sample.condition}</dd>${info.kind ? `<dt>Type</dt><dd>${info.kind}</dd>` : ''}${hire ? `<dt>Example minimum hire</dt><dd>${info.hireTerm}</dd>` : ''}</dl>
         <button class="btn" type="button" data-reminder-lot="${sample.id}">Remind Me</button>
       </article>
     </div>
     <div class="sample-listing-grid">
       <section class="sample-listing-panel">
         <h2>Container Details</h2>
-        <p>${info.description}</p>${sample.content?.conditionNotes ? `<h3>Condition notes</h3><p>${sample.content.conditionNotes}</p>` : ''}
+        <p>${info.description}</p><dl class="auction-specs">${window.marketDemo.specRows(info.specs)}</dl>${window.marketDemo.specChips(info.specs,hire ? 'Hire terms' : 'Sale terms')}${sample.content?.conditionNotes ? `<h3>Condition notes</h3><p>${sample.content.conditionNotes}</p>` : ''}
       </section>
       <section class="sample-listing-panel">
         <h2>Inspection &amp; Pickup</h2>
