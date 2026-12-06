@@ -93,3 +93,6 @@
 .listing-preview-photos .admin-thumb{width:130px;height:88px;object-fit:cover;border-radius:6px}
 .editor-drag{cursor:grab;font-size:.8rem;color:#4c6272;user-select:none}
 .listing-review .listing-checklist .is-error{color:#b3261e}
+.admin-inline-form{display:flex;gap:.4rem;align-items:center;margin:0}
+.admin-inline-form input{min-width:12rem;margin:0}
+.admin-inline-form button{padding:.35rem .7rem;white-space:nowrap}

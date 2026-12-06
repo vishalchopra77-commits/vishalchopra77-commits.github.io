@@ -1520,24 +1520,32 @@
     } else if (view === 'members') {
       const search = (query.get('q') || '').trim().slice(0,120);
       const pageNumber = Math.min(10000,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
-      const [membersResult,catalogue] = await Promise.all([
-        api.rpc('market_admin_members',{p_query:search,p_page:pageNumber}),catalogueRecords()
+      const [membersResult,catalogue,ownersResult] = await Promise.all([
+        api.rpc('market_admin_members',{p_query:search,p_page:pageNumber}),catalogueRecords(),api.rpc('admin_catalogue_owners')
       ]);
+      const ownerOf = new Map((ownersResult.data || []).map(row=>[row.group_name+':'+row.record_id,row]));
       const {data:members} = membersResult;
       if (catalogue.data) window.marketDemo.apply(catalogue.data);
       const identityRows = [];
-      const sellerNames = new Set(window.marketDemo.all('listings').map(record=>record.sellerName).filter(Boolean));
+      const sampleListings = window.marketDemo.all('listings');
+      const sellerNames = new Set(sampleListings.map(record=>record.sellerName).filter(Boolean));
       for (const name of sellerNames) {
-        identityRows.push([name,'Sample seller',`<a href="/admin/?view=listings&seller=${encodeURIComponent(name)}">View listings</a>`]);
+        const owned = sampleListings.filter(record=>record.sellerName===name);
+        identityRows.push([name,'Seller',[...new Set(owned.map(record=>record.city+', '+record.state))].slice(0,2).join(' · '),`${owned.length} listing${owned.length===1?'':'s'}`,
+          '<span class="admin-sub">Seller details are edited on each listing</span>',`<a href="/admin/?view=listings&seller=${encodeURIComponent(name)}">View listings</a>`]);
       }
       const directoryNames = {carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
       for (const [, ,group] of directoryChannels) {
         for (const record of window.marketDemo.all(group)) {
-          identityRows.push([record.name,directoryNames[group],`<a href="${recordEditHref('/admin/','demo',record.id,group)}">Open profile editor</a>`]);
+          const owner = ownerOf.get(group+':'+record.id);
+          identityRows.push([record.name,directoryNames[group],record.town+', '+record.state,
+            `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'}</span>`,
+            `<form class="admin-inline-form" data-directory-owner="${esc(record.id)}" data-group="${group}"><input name="email" type="email" aria-label="Verified account email for ${esc(record.name)}" placeholder="No account linked" autocomplete="off" value="${esc(owner?.owner_email || '')}"><button class="outline">Save</button></form>`,
+            `<a href="${recordEditHref('/admin/','demo',record.id,group)}">Edit profile</a> · <a href="${profilePublicUrl(group,record)}">View</a>`]);
         }
       }
       const authors = new Set([...window.marketDemo.sampleReviews,...window.marketDemo.brokerReviews,...window.marketDemo.inspectorReviews].map(review=>review.author || review.initial));
-      for (const name of authors) identityRows.push([name,'Sample reviewer','—']);
+      for (const name of authors) identityRows.push([name,'Reviewer','','','—','—']);
       const samples = identityRows.filter(([name,type])=>`${name} ${type}`.toLowerCase().includes(search.toLowerCase()));
       const memberPage = index => adminHref(view,'&tab=accounts&q='+encodeURIComponent(search)+'&p='+index);
       const userTab = query.get('tab') === 'samples' ? 'samples' : 'accounts';
@@ -1545,7 +1553,7 @@
       const rolePill = role => `<span class="admin-pill" data-role="${esc(String(role).toLowerCase().replaceAll(' ','-'))}">${esc(role)}</span>`;
       const accountRows = (members || []).slice(0,25);
       const tabNav = `<nav class="admin-period admin-tabs" aria-label="User lists"><a href="${adminHref(view,'&tab=accounts&q='+encodeURIComponent(search))}"${userTab==='accounts'?' aria-current="page"':''}>Accounts</a>
-        <a href="${adminHref(view,'&tab=samples&q='+encodeURIComponent(search))}"${userTab==='samples'?' aria-current="page"':''}>Storefront test identities <span class="admin-count">${samples.length}</span></a></nav>`;
+        <a href="${adminHref(view,'&tab=samples&q='+encodeURIComponent(search))}"${userTab==='samples'?' aria-current="page"':''}>Sellers and providers <span class="admin-count">${samples.length}</span></a></nav>`;
       const strip = members ? `<div class="admin-stat-strip">${[['Accounts on this page',accountRows.length],['Active',accountRows.filter(member=>!member.suspended).length],
         ['Suspended',accountRows.filter(member=>member.suspended).length],['Unverified email',accountRows.filter(member=>!member.verified).length]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>` : '';
       const searchForm = `<form class="admin-search workspace-filter admin-filter-compact" action="/admin/"><input type="hidden" name="view" value="members"><input type="hidden" name="tab" value="${userTab}">
@@ -1558,9 +1566,9 @@
             member.role !== 'Super admin' ? `<button type="button" class="text-btn" data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}">${member.suspended?'Reactivate':'Suspend'}</button>` : ''].filter(Boolean).join(' ') || '—'
         ]),'No matching accounts.') +
         `<nav class="admin-period" aria-label="User result pages">${pageNumber ? `<a href="${memberPage(pageNumber-1)}">Previous</a>` : ''}${members.length > 25 ? `<a href="${memberPage(pageNumber+1)}">Next</a>` : ''}</nav>`) : section('User accounts',reportUnavailable);
-      content = searchForm + tabNav + (userTab==='accounts' ? strip + accounts : section('Storefront test identities',
-          '<p class="admin-notice">These names come from sample listings, directory profiles and reviews. They do not have sign-in accounts.</p>' +
-          adminTable(['Name','Role on the storefront','Record'],samples.map(([name,type,link])=>[esc(name),esc(type),link]),'No test identities match this search.')));
+      content = searchForm + tabNav + (userTab==='accounts' ? strip + accounts : section('Sellers and providers on the website',
+          '<p class="admin-notice">Every seller, provider and reviewer shown on the website. Link a directory profile to a verified account to give that person editing access and route enquiries to them. Leave the email blank to unlink.</p>' +
+          adminTable(['Name','Role','Location','Status','Linked account','Actions'],samples.map(([name,type,place,status,owner,link])=>[esc(name),esc(type),esc(place),status,owner,link]),'Nothing matches this search.')));
     } else if (view === 'demo') {
       const {data,error,legacy} = await catalogueRecords();
       if (data) window.marketDemo.apply(data);
@@ -1958,7 +1966,8 @@
     }
     for (const form of root.querySelectorAll('[data-directory-owner]')) bind(`[data-directory-owner="${form.dataset.directoryOwner}"]`,'submit',async element=>{
       await unwrap(api.rpc('assign_directory_profile',{p_group:element.dataset.group,p_id:element.dataset.directoryOwner,p_email:element.elements.email.value.trim()}));
-      setStatus('Member editing access updated.');
+      await start();
+      setStatus('Linked account updated.');
     });
     const fullListingForm = root.querySelector('#market-edit-page');
     if (fullListingForm) {
