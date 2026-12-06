@@ -9,6 +9,25 @@
   const modes = ['Buy Now','Hire','Auction'];
   const channels = ['Contact Us','Container Transport','Container Inspection','Customs Brokers'];
   const states = ['WA','NSW','VIC','QLD','SA','TAS','NT','ACT'];
+  // Choices for the listing form. Admins and sellers pick these instead of typing them.
+  const hireTerms = ['1 week','2 weeks','4 weeks','8 weeks','12 weeks','6 months','12 months'];
+  const specChoices = {
+    colour:['Blue','Green','Red','Brown','Grey','White','Orange','Yellow','Black','Multi-coloured'],
+    doors:['Standard double doors at one end','Doors at both ends','Side door','Roller door','Open side','No doors'],
+    floor:['Plywood','Bamboo','Steel','Hardwood','Other'],
+    grade:['Cargo-worthy','Wind and water tight','As-is, sold for storage'],
+    age:['Under 2 years','2 to 5 years','5 to 10 years','Over 10 years','Unknown'],
+    gst:['Price includes GST','Price plus GST','GST not applicable'],
+    features:['Valid CSC plate','Forklift pockets','Lockable lockbox','Ventilation','Power and lighting','Shelving fitted','Insulated','Recently repainted','Container number visible','Photos show the actual unit'],
+    handling:['Delivery available','Pickup welcome','Inspection welcome','Forklift on site','Truck access for semi-trailers','Open weekdays only']
+  };
+  const specLabels = {colour:'Colour',doors:'Doors',floor:'Floor',grade:'Grade',age:'Age',gst:'GST',availability:'Availability',billing:'Billing',bond:'Bond',increment:'Bid increment'};
+  const modeSpecs = {
+    'Buy Now':{selects:[],terms:['Price negotiable','Deposit accepted','Multiple units available','Pickup within 7 days']},
+    Hire:{selects:[['availability','Availability',['Available now','Within 1 week','Within 2 weeks','Made to order']],['billing','Billing',['Weekly','Fortnightly','Monthly']],['bond','Bond',['No bond','One week bond','Four weeks bond']]],
+      terms:['Delivery and collection included','Delivery and collection extra','Insurance required','Site access check required','Modifications allowed']},
+    Auction:{selects:[['increment','Bid increment (AUD)',['25','50','100','250','500']]],terms:['Payment before pickup','Bank transfer only','Buyer arranges transport','Seller can assist with loading']}
+  };
   const quoteGroups = {'Container Transport':'carriers','Container Inspection':'inspectors','Customs Brokers':'brokers'};
   const quoteLabels = {containerSize:'Container size',quantity:'Quantity',origin:'From',destination:'To',requiredBy:'Needed by',notes:'Notes'};
   const types = ['General purpose','High cube','Side opening','Refrigerated','Double door','Dangerous goods storage','Flat rack','Open top','ISO tank','Other'];
@@ -335,7 +354,7 @@
       const editing = view === 'listings' && query.has('edit');
       if (editing) {
         const id = query.get('edit');
-        request = uuidPattern.test(id) ? request.eq('id',id) : null;
+        request = uuidPattern.test(id) ? api.from('market_listings').select('*').eq('owner_id',user.id).eq('demo',false).eq('id',id) : null;
       } else if (view === 'listings' && statusFilter) request = request.eq('status',statusFilter);
       const rows = request ? await unwrap(request) : [];
       const table = records => adminTable(['Listing','Type','Status','Created','Action'],records.map(row=>[
@@ -388,6 +407,7 @@
     const hire = form.elements.mode.value === 'Hire';
     root.querySelector('#market-auction-fields').hidden = !auction;
     root.querySelector('#market-hire-term').hidden = !hire;
+    for (const group of form.querySelectorAll('[data-spec-mode]')) group.hidden = group.dataset.specMode !== form.elements.mode.value;
     form.elements.starts_at.required = auction;
     form.elements.closes_at.required = auction;
     form.elements.hire_term.required = hire;
@@ -404,6 +424,8 @@
 
   async function saveListing(form,event,saveGallery,creating) {
     const data = formData(form);
+    const specs = collectSpecs(form,data.mode);
+    for (const key of Object.keys(data)) if (key.startsWith('spec_')) delete data[key];
     const wantsReview = event.submitter?.value === 'submit';
     if (creating && wantsReview && !form.elements.authority.checked) throw new Error('Confirm your authority to list this container.');
     const auction = data.mode === 'Auction';
@@ -420,9 +442,11 @@
     const payload = {p_data:data,p_reserve:reserve,p_gallery:gallery===null?null:JSON.parse(gallery)};
     if (creating) {
       draftId = await unwrap(api.rpc('save_listing_with_gallery',{...payload,p_id:draftId,p_send_for_review:wantsReview}));
+      await saveListingSpecs(draftId,specs);
       location.assign(isStaff()?'/admin/?view=listings':'/account/?view=listings');
     } else {
       await unwrap(api.rpc('edit_listing_with_gallery',{...payload,p_id:form.dataset.listingId}));
+      await saveListingSpecs(form.dataset.listingId,specs);
       await start();
       setStatus(page==='account'?'Listing changes submitted for review.':'Listing changes saved.');
     }
@@ -717,6 +741,43 @@
       </form>${access}</div>`;
   }
 
+  const specSelect = (name,label,values,current) => `<label>${label}<select name="spec_${name}"><option value="">Select</option>${[...new Set([...values,current].filter(Boolean))].map(value=>
+    `<option${value===current?' selected':''}>${esc(value)}</option>`).join('')}</select></label>`;
+  const specChecks = (name,legend,values,current=[]) => `<fieldset class="spec-checks"><legend>${legend}</legend>${[...new Set([...values,...current])].map(value=>
+    `<label><input type="checkbox" name="spec_${name}" value="${esc(value)}"${current.includes(value)?' checked':''}> ${esc(value)}</label>`).join('')}</fieldset>`;
+  function specFields(specs,mode) {
+    const own = specs || {};
+    const modeGroup = ([key,config]) => `<div data-spec-mode="${key}" hidden><div class="market-fields">${config.selects.map(([name,label,values])=>specSelect(name,label,values,own[name])).join('')}</div>
+      ${specChecks('terms',key==='Hire'?'Hire terms':key==='Auction'?'Auction terms':'Sale terms',config.terms,own.terms || [])}</div>`;
+    return `<div class="market-fields">${['colour','doors','floor','grade','age','gst'].map(name=>specSelect(name,specLabels[name],specChoices[name],own[name])).join('')}</div>
+      ${specChecks('features','Features',specChoices.features,own.features || [])}${specChecks('handling','Delivery, pickup and access',specChoices.handling,own.handling || [])}
+      ${Object.entries(modeSpecs).map(modeGroup).join('')}`;
+  }
+  function collectSpecs(form,mode) {
+    const specs = {};
+    for (const element of form.elements) {
+      if (!element.name?.startsWith('spec_') || element.closest('[data-spec-mode]') && element.closest('[data-spec-mode]').dataset.specMode !== mode) continue;
+      const key = element.name.slice(5);
+      if (element.type === 'checkbox') { if (element.checked) (specs[key] ||= []).push(element.value); }
+      else if (element.value) specs[key] = element.value;
+    }
+    return specs;
+  }
+  function suggestTitle(form) {
+    const {mode,size,kind,condition} = form.elements;
+    const lead = [size.value === 'Other' ? '' : size.value, condition.value === 'Used' ? 'used' : 'new', kind.value && kind.value !== 'General purpose' ? kind.value.toLowerCase() : 'shipping', 'container'].filter(Boolean).join(' ');
+    const title = lead.charAt(0).toUpperCase() + lead.slice(1) + (mode.value === 'Hire' ? ' for hire' : mode.value === 'Auction' ? ' auction' : ' for sale');
+    form.elements.title.value = title;
+  }
+  async function saveListingSpecs(id,specs) {
+    const {error} = await api.rpc('set_listing_specs',{p_id:id,p_specs:specs});
+    if (error?.code === 'PGRST202') {
+      if (Object.keys(specs).length) throw new Error('Your listing was saved, but the specification choices need the latest database update (migration 014).');
+      return;
+    }
+    if (error) throw error;
+  }
+
   async function listingContentForm(row,member=false,creating=false) {
     const base = member?'/account/':'/admin/';
     const canEdit = creating || ['draft','pending','published','changes_requested'].includes(row.status) && (!member || row.status==='published');
@@ -735,7 +796,8 @@
         <label>Container size<select name="size">${selected(['10 ft','20 ft','40 ft','Other'],row.size)}</select></label>
         <label>Container type<select name="kind">${selected(types,row.kind)}</select></label>
         <label>Condition<select name="condition">${selected(['New / one-trip','Used'],row.condition)}</select></label>
-      </div>`)}
+      </div><p><button type="button" class="text-btn" data-suggest-title>Suggest a title from these choices</button></p>`)}
+      ${editorAccordion('Container specifications',specFields(row.specs || {},row.mode))}
       ${editorAccordion('Pricing and terms',`
         <label><span id="market-price-label">Price (AUD)</span><input name="price" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(row.price)}" required></label>
         <div class="market-fields" id="market-auction-fields" hidden>
@@ -743,12 +805,12 @@
           <label>Closes (device time)<input type="datetime-local" name="closes_at" value="${esc(dateInput(row.closes_at))}"></label>
           <label>Private reserve (AUD)<input name="reserve" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(reserve)}"></label>
         </div>
-        <label id="market-hire-term" hidden>Minimum hire term<input name="hire_term" maxlength="120" value="${esc(row.hire_term)}"></label>`)}
+        <label id="market-hire-term" hidden>Minimum hire term<select name="hire_term"><option value="">Select a term</option>${selected(hireTerms,row.hire_term)}</select></label>`)}
       ${editorAccordion('Container details',`<label>Listing description and condition notes<textarea name="description" minlength="20" maxlength="5000" rows="7" required>${esc(row.description)}</textarea></label>`)}
       ${editorAccordion('Location and pickup',`<div class="market-fields">
         <label>Pickup suburb or city<input name="city" maxlength="100" value="${esc(row.city)}" required></label>
         <label>State or territory<select name="state">${selected(states,row.state)}</select></label></div>
-        <label>Inspection and pickup instructions<textarea name="pickup" minlength="4" maxlength="1800" rows="4" required>${esc(row.pickup)}</textarea></label>`)}
+        <label>Inspection and pickup instructions<textarea name="pickup" minlength="4" maxlength="1800" rows="4" required>${esc(row.pickup || (creating ? 'Pickup by appointment. Please confirm access and loading with the seller.' : ''))}</textarea></label>`)}
       ${photoEditor(listingPhotos(row),'containers')}
       ${creating?`<label class="record-editor-check"><input type="checkbox" name="authority"> I have authority to list this container and confirm the details are accurate.</label>`:''}
       <div class="record-editor-actions">${creating?
@@ -874,7 +936,7 @@
     let content;
     const editId = query.get('edit');
     if (superadmin && view === 'listings' && editId) {
-      const row = uuidPattern.test(editId) ? await unwrap(api.from('market_listings').select('id,title,mode,status,size,kind,condition,price,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
+      const row = uuidPattern.test(editId) ? await unwrap(api.from('market_listings').select('*')
         .eq('id',editId).eq('demo',false).maybeSingle()) : null;
       content = row ? await listingContentForm(row) : section('Listing unavailable','<p>This listing could not be found.</p>');
     } else if (view === 'overview') {
@@ -1205,6 +1267,15 @@
       </figure>`;
   }
 
+  function publicSpecs(row) {
+    const specs = row.specs || {};
+    const facts = [['Size',row.size],['Type',row.kind],['Condition',row.condition],...Object.keys(specLabels).filter(key=>specs[key]).map(key=>[specLabels[key],key==='increment'?'$'+specs[key]+' AUD':specs[key]]),
+      ...(row.mode==='Hire' && row.hire_term ? [['Minimum hire',row.hire_term]] : []),['Location',row.city+', '+row.state]];
+    const chips = (title,list) => list?.length ? `<h3>${title}</h3><ul class="listing-chips">${list.map(item=>`<li>${esc(item)}</li>`).join('')}</ul>` : '';
+    return `<dl class="listing-facts">${facts.filter(([,value])=>value).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` +
+      chips('Features',specs.features) + chips('Delivery, pickup and access',specs.handling) + chips(row.mode==='Hire'?'Hire terms':row.mode==='Auction'?'Auction terms':'Sale terms',specs.terms);
+  }
+
   async function listingPage() {
     if (!listingId) return section('Listing unavailable','<a href="/market/">Browse Marketplace</a>');
     const row = await unwrap(api.from('market_listings').select('*').eq('id',listingId).maybeSingle());
@@ -1216,7 +1287,7 @@
       ${publicListingGallery(row)}
       <p><strong>${money.format(row.price)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}</p>
       ${row.mode === 'Auction' ? `<p>Opens ${esc(date(row.starts_at))} · Closes ${esc(date(row.closes_at))} (device time). Live bidding is pending launch.</p>` : ''}
-      <p>${esc(row.size)} · ${esc(row.kind)}</p><p class="market-note">${esc(row.description)}</p>
+      ${publicSpecs(row)}<p class="market-note">${esc(row.description)}</p>
       <h3>Inspection and Pickup</h3><p class="market-note">${esc(row.pickup)}</p>`) +
       (seller ? section('Seller Details',`<p><strong>${esc(seller.display_name)}</strong> · ${esc(seller.seller_type)}</p>${seller.mobile ? `<a href="tel:${esc(seller.mobile)}">Call ${esc(seller.mobile)}</a>` : ''}`) : '') +
       (enquire ? section('Contact Seller',user ? '<form id="market-enquiry"><label>Your message<textarea name="body" minlength="5" maxlength="3000" required rows="4"></textarea></label><button class="btn">Send Enquiry</button></form>' : signIn()) : '');
@@ -1434,6 +1505,7 @@
     const fullListingForm = root.querySelector('#market-edit-page');
     if (fullListingForm) {
       configureListingFields(fullListingForm);
+      fullListingForm.querySelector('[data-suggest-title]')?.addEventListener('click',()=>suggestTitle(fullListingForm));
       fullListingForm.elements.mode.addEventListener('change',()=>configureListingFields(fullListingForm));
       const saveGallery=bindPhotoEditor(fullListingForm.querySelector('[data-directory-gallery]'));
       bind('#market-edit-page','submit',(form,event)=>saveListing(form,event,saveGallery,form.dataset.create==='true'));
