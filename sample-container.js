@@ -21,7 +21,6 @@ if (!sample) {
         <p>${sample.city}, ${sample.state}</p>
         <p class="pricing">${priceText(sample)} <small>${hire ? 'per week' : 'fixed price'}</small></p>
         <dl><dt>Size</dt><dd>${sample.size} ft</dd><dt>Condition</dt><dd>${sample.condition}</dd>${info.kind ? `<dt>Type</dt><dd>${info.kind}</dd>` : ''}${hire ? `<dt>Example minimum hire</dt><dd>${info.hireTerm}</dd>` : ''}</dl>
-        <button class="btn" type="button" data-reminder-lot="${sample.id}">Remind Me</button>
       </article>
     </div>
     <div class="sample-listing-grid">

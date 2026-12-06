@@ -38,6 +38,26 @@
   const australianPlaces = ['Perth','Fremantle','Kwinana','Rockingham','Mandurah','Bunbury','Geraldton','Kalgoorlie','Karratha','Port Hedland','Broome','Sydney','Newcastle','Wollongong','Port Botany','Dubbo','Wagga Wagga','Albury','Melbourne','Geelong','Ballarat','Bendigo','Brisbane','Gold Coast','Sunshine Coast','Toowoomba','Townsville','Cairns','Mackay','Rockhampton','Gladstone','Adelaide','Port Adelaide','Hobart','Launceston','Devonport','Darwin','Alice Springs','Canberra'];
   const placeList = extra => `<datalist id="au-places">${options([...new Set([...australianPlaces,...(extra || [])].filter(Boolean))].sort())}</datalist>`;
   const reasonChoices = ['Please add clearer photos of the exterior, doors and interior.','Please add the container size, grade and condition details.','Please check the price and pricing terms.','Please add the exact pickup location and access details.','Please expand the description with useful detail.','Please confirm you have authority to list this container.','Please check the auction start, close and reserve details.'];
+  const stateZones = {WA:'Australia/Perth',NT:'Australia/Darwin',SA:'Australia/Adelaide',QLD:'Australia/Brisbane',NSW:'Australia/Sydney',ACT:'Australia/Sydney',VIC:'Australia/Melbourne',TAS:'Australia/Hobart'};
+  const zoneOffsetMs = (zone,ms) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:zone,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(ms)).filter(part=>part.type!=='literal').map(part=>[part.type,Number(part.value)]));
+    return Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second)-ms;
+  };
+  // The listing form takes wall-clock times in the pickup state's time zone and stores a UTC instant.
+  const zonedToIso = (local,zone) => {
+    const [day,time] = local.split('T');
+    const [year,month,dayOfMonth] = day.split('-').map(Number);
+    const [hour,minute] = time.split(':').map(Number);
+    const guess = Date.UTC(year,month-1,dayOfMonth,hour,minute);
+    return new Date(guess-zoneOffsetMs(zone,guess-zoneOffsetMs(zone,guess))).toISOString();
+  };
+  const isoToZonedInput = (iso,zone) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date(iso)).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  };
+  const zoneName = zone => new Intl.DateTimeFormat('en-AU',{timeZone:zone,timeZoneName:'short'}).formatToParts(new Date()).find(part=>part.type==='timeZoneName')?.value || zone;
+  const zonedDate = (value,state) => { const zone = stateZones[state] || stateZones.WA; return new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(value))+' '+zoneName(zone); };
+  const exclusiveTerms = [['Delivery and collection included','Delivery and collection extra']];
   const reasonChecks = () => `<fieldset class="spec-checks" data-reasons><legend>Common reasons <small>Tick to add to the note</small></legend>${reasonChoices.map(reason=>`<label><input type="checkbox" value="${esc(reason)}"> ${esc(reason)}</label>`).join('')}</fieldset>`;
   const section = (title,body) => `<section class="market-panel"><h2>${title}</h2>${body}</section>`;
   const listingUrl = id => '/market/listing/?id=' + encodeURIComponent(id);
@@ -396,7 +416,7 @@
   }
 
   async function submitPage() {
-    if (!profile) return signedInPanel() + '<p>Complete your seller profile first.</p>' + profilePanel();
+    if (!profile) return signedInPanel() + `<p class="listing-step-intro"><strong>Step 1 of 2.</strong> Tell buyers who you are. Save your seller details and the listing form opens next.</p>` + profilePanel();
     let record = modes.includes(query.get('type')) ? {mode:query.get('type')} : {};
     if (listingId) {
       record = await unwrap(api.from('market_listings').select('*').eq('id',listingId).eq('owner_id',user.id).single());
@@ -416,6 +436,8 @@
     form.elements.starts_at.required = auction;
     form.elements.closes_at.required = auction;
     form.elements.hire_term.required = hire;
+    const zone = stateZones[form.elements.state.value] || stateZones.WA;
+    for (const note of form.querySelectorAll('[data-zone-note]')) note.textContent = `(${zoneName(zone)}, pickup state time)`;
     root.querySelector('#market-price-label').textContent = auction ? 'Opening bid (AUD)' : hire ? 'Weekly rate (AUD)' : 'Price (AUD)';
   }
 
@@ -427,6 +449,171 @@
     return path;
   }
 
+  function listingProblems(form) {
+    const data = formData(form);
+    const mode = data.mode;
+    const errors = [];
+    const warnings = [];
+    if (!data.title || data.title.trim().length<5) errors.push('Add a listing title of at least 5 characters.');
+    if (!(Number(data.price)>0)) errors.push('Enter a price greater than zero.');
+    if (!data.description || data.description.trim().length<20) errors.push('Write a description of at least 20 characters.');
+    if (!data.city?.trim()) errors.push('Enter the pickup suburb or city.');
+    if (!data.pickup || data.pickup.trim().length<4) errors.push('Add inspection and pickup instructions.');
+    if (mode==='Hire' && !data.hire_term) errors.push('Choose a minimum hire term.');
+    const photos = form.querySelectorAll('[data-directory-gallery] li .admin-thumb').length;
+    if (!photos) errors.push('Add at least one photo.');
+    else if (photos<3) warnings.push('Listings with 3 or more photos get more enquiries.');
+    if (mode==='Auction') {
+      const zone = stateZones[data.state] || stateZones.WA;
+      if (!data.starts_at || !data.closes_at) errors.push('Choose the auction opening and closing times.');
+      else {
+        const start = new Date(zonedToIso(data.starts_at,zone));
+        const close = new Date(zonedToIso(data.closes_at,zone));
+        if (close<=start) errors.push('The auction must close after it opens.');
+        else if (start<=new Date()) errors.push('Choose an auction opening time in the future.');
+        else if (start-new Date()<172800000) warnings.push('Review can take a business day. Open the auction at least 2 days from now so it can still start on time.');
+      }
+    }
+    if (!Object.values(collectSpecs(form,mode)).some(value=>Array.isArray(value)?value.length:value)) warnings.push('Add container specifications (colour, doors, floor, grade) so buyers can compare.');
+    if (form.elements.authority && !form.elements.authority.checked) errors.push('Confirm you have authority to list this container.');
+    return {errors,warnings};
+  }
+
+  function enhanceListingForm(form) {
+    const sections = [...form.querySelectorAll(':scope > details')];
+    const stepDefs = [['Basics and specs',[0,1]],['Price, details and pickup',[2,3,4]],['Photos',[5]],['Review and send',[]]];
+    const last = stepDefs.length-1;
+    let step = 0;
+    const nav = document.createElement('ol');
+    nav.className = 'listing-steps';
+    nav.innerHTML = stepDefs.map(([label],index)=>`<li><span>${index+1}</span> ${label}</li>`).join('');
+    form.prepend(nav);
+    const authority = form.querySelector('.record-editor-check');
+    const actions = form.querySelector('.record-editor-actions');
+    const review = document.createElement('section');
+    review.className = 'listing-review';
+    form.insertBefore(review,authority);
+    const pager = document.createElement('div');
+    pager.className = 'listing-pager';
+    pager.innerHTML = '<button type="button" class="outline" data-step-back>Back</button><button type="button" class="btn" data-step-next>Next</button>';
+    form.insertBefore(pager,actions);
+    const submitButton = actions.querySelector('button[value=submit]');
+    const hide = (node,hidden) => node.classList.toggle('step-hidden',hidden);
+    function renderReview() {
+      const {errors,warnings} = listingProblems(form);
+      const data = formData(form);
+      const row = {...data,specs:collectSpecs(form,data.mode)};
+      const zone = stateZones[data.state] || stateZones.WA;
+      const thumbs = [...form.querySelectorAll('[data-directory-gallery] li .admin-thumb')].map(node=>node.outerHTML).join('');
+      const items = [...errors.map(text=>`<li class="is-error">✗ ${esc(text)}</li>`),...warnings.map(text=>`<li class="is-warning">! ${esc(text)}</li>`)];
+      review.innerHTML = `<h2>Review your listing</h2>
+        <ul class="listing-checklist" role="status">${items.length ? items.join('') : '<li class="is-ok">✓ Everything needed is filled in.</li>'}</ul>
+        <article class="listing-preview"><p class="admin-sub">This is how buyers will see your listing.</p>
+        <h3>${esc(row.title)}</h3><p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}</p>
+        ${thumbs ? `<div class="listing-preview-photos">${thumbs}</div>` : ''}
+        <p><strong>${money.format(Number(row.price)||0)}</strong> ${row.mode==='Hire' ? 'per week · '+esc(row.hire_term) : row.mode==='Auction' ? 'opening bid' : ''}</p>
+        ${row.mode==='Auction' && row.starts_at && row.closes_at ? `<p>Opens ${esc(zonedDate(zonedToIso(row.starts_at,zone),row.state))} · Closes ${esc(zonedDate(zonedToIso(row.closes_at,zone),row.state))}</p>` : ''}
+        ${publicSpecs(row)}<p class="market-note">${esc(row.description)}</p><h4>Inspection and pickup</h4><p class="market-note">${esc(row.pickup)}</p></article>`;
+    }
+    function show(next) {
+      step = next;
+      sections.forEach((section,index)=>{ const inStep = stepDefs[step][1].includes(index); hide(section,!inStep); if(inStep) section.open = true; });
+      hide(review,step!==last); hide(authority,step!==last); hide(submitButton,step!==last);
+      hide(pager.querySelector('[data-step-back]'),step===0); hide(pager.querySelector('[data-step-next]'),step===last);
+      nav.querySelectorAll('li').forEach((item,index)=>{ item.dataset.state = index<step?'done':index===step?'current':'todo'; });
+      if (step===last) renderReview();
+      nav.scrollIntoView({block:'start',behavior:'smooth'});
+    }
+    pager.addEventListener('click',event=>{
+      if (event.target.closest('[data-step-back]')) { show(step-1); return; }
+      if (!event.target.closest('[data-step-next]')) return;
+      const fields = [...form.elements].filter(field=>field.name && stepDefs[step][1].some(index=>sections[index].contains(field)));
+      for (const field of fields) if (!field.checkValidity()) { field.reportValidity(); return; }
+      show(step+1);
+    });
+    form.addEventListener('invalid',event=>{
+      const index = sections.findIndex(section=>section.contains(event.target));
+      const target = stepDefs.findIndex(([,list])=>list.includes(index));
+      if (target>=0 && target!==step) show(target);
+    },true);
+
+    // Sensible defaults from the seller profile and the chosen type.
+    const {mode,size,kind,condition,city,state,title,starts_at,closes_at,spec_increment} = form.elements;
+    const incrementField = [...form.querySelectorAll('[name="spec_increment"]')][0] || spec_increment;
+    const autoTitle = () => { if (!title.value || title.value===form.dataset.autoTitle) suggestTitle(form); };
+    const setDefaults = () => {
+      if (mode.value!=='Auction') return;
+      const zone = stateZones[state.value] || stateZones.WA;
+      if (!starts_at.value) starts_at.value = isoToZonedInput(new Date(Date.now()+3*86400000).toISOString(),zone).slice(0,10)+'T09:00';
+      if (!closes_at.value) closes_at.value = isoToZonedInput(new Date(Date.now()+10*86400000).toISOString(),zone).slice(0,10)+'T17:00';
+      if (incrementField && !incrementField.value) incrementField.value = '50';
+    };
+    const draftKey = 'cj-listing-draft-'+user.id;
+    const restorable = !listingId;
+    let restored = false;
+    if (restorable) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(draftKey) || 'null');
+        if (saved?.values?.title || saved?.values?.description) {
+          mode.value = saved.values.mode || mode.value;
+          configureListingFields(form);
+          for (const [name,value] of Object.entries(saved.values)) { const field = form.elements[name]; if (field?.tagName && !['checkbox','file'].includes(field.type)) field.value = value; }
+          for (const box of form.querySelectorAll('input[type=checkbox][name^="spec_"]')) box.checked = (saved.checks?.[box.name] || []).includes(box.value);
+          configureListingFields(form);
+          const note = document.createElement('p');
+          note.className = 'listing-restore';
+          note.setAttribute('role','status');
+          note.innerHTML = `Restored your unsaved details from ${esc(new Intl.DateTimeFormat('en-AU',{timeStyle:'short'}).format(new Date(saved.savedAt)))}. Photos are not kept, so add them again. <button type="button" class="text-btn">Start over</button>`;
+          note.querySelector('button').addEventListener('click',()=>{ try { localStorage.removeItem(draftKey); } catch { /* storage unavailable */ } location.reload(); });
+          form.prepend(note);
+          restored = true;
+        }
+      } catch { /* ignore a damaged saved draft */ }
+    }
+    if (!restored && !listingId) {
+      if (profile?.city) city.value = profile.city;
+      if (profile?.state && [...state.options].some(option=>option.value===profile.state)) state.value = profile.state;
+    }
+    configureListingFields(form);
+    autoTitle();
+    setDefaults();
+    for (const control of [mode,size,kind,condition]) control.addEventListener('change',()=>{ autoTitle(); setDefaults(); });
+    city.addEventListener('input',autoTitle);
+    state.addEventListener('change',()=>configureListingFields(form));
+    starts_at.addEventListener('change',()=>{
+      if (!starts_at.value) return;
+      const zone = stateZones[state.value] || stateZones.WA;
+      if (!closes_at.value || zonedToIso(closes_at.value,zone)<=zonedToIso(starts_at.value,zone)) {
+        closes_at.value = isoToZonedInput(new Date(new Date(zonedToIso(starts_at.value,zone)).getTime()+7*86400000).toISOString(),zone);
+      }
+    });
+    // Options that contradict each other cannot both be ticked.
+    form.addEventListener('change',event=>{
+      const box = event.target;
+      if (box.name!=='spec_terms' || !box.checked) return;
+      for (const [first,second] of exclusiveTerms) {
+        const other = box.value===first ? second : box.value===second ? first : null;
+        if (other) for (const peer of box.closest('fieldset').querySelectorAll('input[type=checkbox]')) if (peer.value===other) peer.checked = false;
+      }
+    });
+    if (restorable) {
+      let timer;
+      const saveDraft = () => {
+        clearTimeout(timer);
+        timer = setTimeout(()=>{
+          const values = {};
+          for (const field of form.elements) if (field.name && !['checkbox','file','submit','button','fieldset'].includes(field.type) && field.tagName!=='FIELDSET') values[field.name] = field.value;
+          const checks = {};
+          for (const box of form.querySelectorAll('input[type=checkbox][name^="spec_"]:checked')) (checks[box.name] ||= []).push(box.value);
+          try { localStorage.setItem(draftKey,JSON.stringify({values,checks,savedAt:Date.now()})); } catch { /* storage unavailable */ }
+        },600);
+      };
+      form.addEventListener('input',saveDraft);
+      form.addEventListener('change',saveDraft);
+    }
+    show(0);
+  }
+
   async function saveListing(form,event,saveGallery,creating) {
     const data = formData(form);
     const specs = collectSpecs(form,data.mode);
@@ -434,13 +621,20 @@
     const wantsReview = event.submitter?.value === 'submit';
     if (creating && wantsReview && !form.elements.authority.checked) throw new Error('Confirm your authority to list this container.');
     const auction = data.mode === 'Auction';
-    if (auction && new Date(data.closes_at) <= new Date(data.starts_at)) throw new Error('Choose an opening time before the closing time.');
-    if (auction && (wantsReview || page==='account') && new Date(data.starts_at) <= new Date()) throw new Error('Choose an auction opening time in the future.');
+    if (creating && wantsReview) {
+      const {errors} = listingProblems(form);
+      if (errors.length) throw new Error(`Please fix ${errors.length} item${errors.length===1?'':'s'} in the checklist: ${errors[0]}`);
+    }
+    const zone = stateZones[data.state] || stateZones.WA;
+    const startIso = auction && data.starts_at ? zonedToIso(data.starts_at,zone) : '';
+    const closeIso = auction && data.closes_at ? zonedToIso(data.closes_at,zone) : '';
+    if (auction && new Date(closeIso) <= new Date(startIso)) throw new Error('Choose an opening time before the closing time.');
+    if (auction && (wantsReview || page==='account') && new Date(startIso) <= new Date()) throw new Error('Choose an auction opening time in the future.');
     const reserve = auction && data.reserve ? Number(data.reserve) : null;
     delete data.reserve;
     delete data.authority;
-    data.starts_at = auction ? new Date(data.starts_at).toISOString() : '';
-    data.closes_at = auction ? new Date(data.closes_at).toISOString() : '';
+    data.starts_at = startIso;
+    data.closes_at = closeIso;
     const activeGallery = form.querySelector('[data-directory-gallery]');
     if (wantsReview && !activeGallery.querySelector('li .admin-thumb')) throw new Error('Add at least one photo before sending your listing for review.');
     const gallery = await saveGallery();
@@ -448,7 +642,13 @@
     if (creating) {
       draftId = await unwrap(api.rpc('save_listing_with_gallery',{...payload,p_id:draftId,p_send_for_review:wantsReview}));
       await saveListingSpecs(draftId,specs);
-      location.assign(isStaff()?'/admin/?view=listings':'/account/?view=listings');
+      try { localStorage.removeItem('cj-listing-draft-'+user.id); } catch { /* storage unavailable */ }
+      const listUrl = isStaff()?'/admin/?view=listings':'/account/?view=listings';
+      root.innerHTML = signedInPanel() + section(wantsReview?'Listing sent for review':'Draft saved',
+        (wantsReview ? '<p>Our team usually reviews new listings within 1 business day. You will see the result under My Account. If changes are needed we add a note so you can fix it and send it again.</p>'
+          : '<p>Your draft is saved. Finish it and send it for review whenever you are ready.</p>')+
+        `<div class="market-actions"><a class="btn" href="${listUrl}">View my listings</a>${wantsReview?'':`<a class="outline" href="${location.pathname}?id=${esc(draftId)}">Continue this draft</a>`}<a class="outline" href="${location.pathname}">Add another listing</a></div>`);
+      window.scrollTo({top:0});
     } else {
       await unwrap(api.rpc('edit_listing_with_gallery',{...payload,p_id:form.dataset.listingId}));
       await saveListingSpecs(form.dataset.listingId,specs);
@@ -687,8 +887,25 @@
   function photoEditor(photos,group) {
     return editorAccordion(group==='containers'?'Listing photos':'Profile gallery',`<div data-directory-gallery data-group="${group}" data-photos="${esc(JSON.stringify(photos))}">
       <label class="btn editor-upload">Upload Photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
-      <p>Up to 8 photos. JPEG, PNG or WebP up to 8 MB each. The first image is the cover photo.</p>
+      <p>Up to 8 photos in JPEG, PNG or WebP. Large photos are resized for you. The first image is the cover photo; drag photos to reorder them.</p>
+      <p class="admin-sub">Good photos to add: the outside, the doors, the inside, the floor and the CSC plate.</p>
       <p role="status" data-gallery-message></p><ul class="editor-gallery"></ul></div>`);
+  }
+
+  // Large phone photos are scaled down in the browser before upload.
+  async function shrinkPhoto(file) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1,2000/Math.max(bitmap.width,bitmap.height));
+      if (scale===1 && file.size<1500000) return file;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width*scale);
+      canvas.height = Math.round(bitmap.height*scale);
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+      const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.85));
+      if (!blob || blob.size>=file.size && file.size<=8388608) return file;
+      return new File([blob],file.name.replace(/[.][a-z]+$/i,'')+'.jpg',{type:'image/jpeg'});
+    } catch { return file; }
   }
 
   function bindPhotoEditor(gallery) {
@@ -699,7 +916,8 @@
     const picker = gallery.querySelector('input[type=file]');
     let changed = false;
     function render() {
-      list.innerHTML = photos.map((photo,index)=>`<li>
+      list.innerHTML = photos.map((photo,index)=>`<li data-drop="${index}">
+        <span class="editor-drag" draggable="true" data-drag="${index}" title="Drag to reorder">⠿ Drag</span>
         ${index===0?'<strong class="editor-cover-tag">Cover photo</strong>':''}
         ${photo.stock!=null?`<span class="admin-thumb admin-thumb-${gallery.dataset.group} p${photo.stock+1}" aria-hidden="true"></span>`
           : `<img class="admin-thumb" alt="" ${photo.preview?`src="${esc(photo.preview)}"`:`data-photo-path="${esc(photo.path)}"`}>`}
@@ -711,19 +929,35 @@
         renderPhoto(image,image.dataset.photoPath);
       }
     }
-    picker.addEventListener('change',()=>{
+    picker.addEventListener('change',async ()=>{
       const chosen = [...picker.files];
       picker.value = '';
       if (chosen.length+photos.length>8) { message.textContent='Remove a photo or select fewer files. Maximum 8 photos.'; return; }
-      if(chosen.some(file=>!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8388608)) {
-        message.textContent='Choose JPEG, PNG or WebP images no larger than 8 MB.'; return;
+      if(chosen.some(file=>!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>31457280)) {
+        message.textContent='Choose JPEG, PNG or WebP photos up to 30 MB. Large photos are resized for you.'; return;
       }
-      for(const file of chosen) {
+      message.textContent='Preparing photos…';
+      const ready = await Promise.all(chosen.map(shrinkPhoto));
+      if (ready.some(file=>file.size>8388608)) { message.textContent='A photo is still larger than 8 MB after resizing. Choose a smaller one.'; return; }
+      for(const file of ready) {
         const preview = URL.createObjectURL(file);
         files.set(preview,file);
         photos.push({preview,label:''});
       }
-      changed ||= chosen.length>0;
+      changed ||= ready.length>0;
+      message.textContent='Save the page to apply gallery changes.';
+      render();
+    });
+    let dragged = null;
+    list.addEventListener('dragstart',event=>{ if(event.target.dataset.drag!==undefined) { dragged=Number(event.target.dataset.drag); event.dataTransfer.effectAllowed='move'; } });
+    list.addEventListener('dragover',event=>{ if(dragged!==null) event.preventDefault(); });
+    list.addEventListener('drop',event=>{
+      const target = event.target.closest('[data-drop]');
+      if(dragged===null || !target) return;
+      event.preventDefault();
+      const [photo] = photos.splice(dragged,1);
+      photos.splice(Number(target.dataset.drop),0,photo);
+      dragged=null; changed=true;
       message.textContent='Save the page to apply gallery changes.';
       render();
     });
@@ -820,9 +1054,10 @@
     return specs;
   }
   function suggestTitle(form) {
-    const {mode,size,kind,condition} = form.elements;
-    const lead = [size.value === 'Other' ? '' : size.value, condition.value === 'Used' ? 'used' : 'new', kind.value && kind.value !== 'General purpose' ? kind.value.toLowerCase() : 'shipping', 'container'].filter(Boolean).join(' ');
-    const title = lead.charAt(0).toUpperCase() + lead.slice(1) + (mode.value === 'Hire' ? ' for hire' : mode.value === 'Auction' ? ' auction' : ' for sale');
+    const {mode,size,kind,condition,city} = form.elements;
+    const lead = [size.value === 'Other' ? '' : size.value, kind.value && kind.value !== 'General purpose' ? kind.value : '', condition.value === 'Used' ? 'Used' : 'New', 'Container'].filter(Boolean).join(' ');
+    const title = lead + (mode.value === 'Hire' ? ' for hire' : mode.value === 'Auction' ? ' auction' : ' for sale') + (city.value.trim() ? ' in '+city.value.trim() : '');
+    form.dataset.autoTitle = title;
     form.elements.title.value = title;
   }
   async function saveListingSpecs(id,specs) {
@@ -839,11 +1074,8 @@
     const canEdit = creating || ['draft','pending','published','changes_requested'].includes(row.status) && (!member || row.status==='published');
     const selected = (values,current) => [...new Set([...values,current].filter(Boolean))].map(value=>
       `<option${value===current?' selected':''}>${esc(value)}</option>`).join('');
-    const dateInput = value => {
-      if (!value) return '';
-      const time = new Date(value);
-      return new Date(time.getTime()-time.getTimezoneOffset()*60000).toISOString().slice(0,16);
-    };
+    const zone = stateZones[row.state || profile?.state] || stateZones.WA;
+    const dateInput = value => value ? isoToZonedInput(value,zone) : '';
     const reserve = canEdit && row.id && row.mode==='Auction' ? await unwrap(api.rpc('my_listing_reserve',{p_id:row.id})) : null;
     const body = canEdit ? `<form class="record-editor-form" id="market-edit-page" data-create="${creating}" data-listing-id="${esc(row.id)}">
       ${editorAccordion('Listing basics',`<div class="market-fields">
@@ -852,13 +1084,13 @@
         <label>Container size<select name="size">${selected(['10 ft','20 ft','40 ft','Other'],row.size)}</select></label>
         <label>Container type<select name="kind">${selected(types,row.kind)}</select></label>
         <label>Condition<select name="condition">${selected(['New / one-trip','Used'],row.condition)}</select></label>
-      </div><p><button type="button" class="text-btn" data-suggest-title>Suggest a title from these choices</button></p>`)}
+      </div><p><button type="button" class="text-btn" data-suggest-title>Reset the title from these choices</button></p>`)}
       ${editorAccordion('Container specifications',specFields(row.specs || {},row.mode))}
       ${editorAccordion('Pricing and terms',`
         <label><span id="market-price-label">Price (AUD)</span><input name="price" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(row.price)}" required></label>
         <div class="market-fields" id="market-auction-fields" hidden>
-          <label>Starts (device time)<input type="datetime-local" name="starts_at" value="${esc(dateInput(row.starts_at))}"></label>
-          <label>Closes (device time)<input type="datetime-local" name="closes_at" value="${esc(dateInput(row.closes_at))}"></label>
+          <label>Starts <small data-zone-note>(${esc(zoneName(zone))})</small><input type="datetime-local" name="starts_at" value="${esc(dateInput(row.starts_at))}"></label>
+          <label>Closes <small data-zone-note>(${esc(zoneName(zone))})</small><input type="datetime-local" name="closes_at" value="${esc(dateInput(row.closes_at))}"></label>
           <label>Private reserve (AUD)<input name="reserve" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(reserve)}"></label>
         </div>
         <label id="market-hire-term" hidden>Minimum hire term<select name="hire_term"><option value="">Select a term</option>${selected(hireTerms,row.hire_term)}</select></label>`)}
@@ -1355,7 +1587,7 @@
       section(esc(row.title),`<p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}${row.demo ? ' · Demo' : ''}</p>
       ${publicListingGallery(row)}
       <p><strong>${money.format(row.price)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}</p>
-      ${row.mode === 'Auction' ? `<p>Opens ${esc(date(row.starts_at))} · Closes ${esc(date(row.closes_at))} (device time). Live bidding is pending launch.</p>` : ''}
+      ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state))} · Closes ${esc(zonedDate(row.closes_at,row.state))}. Live bidding is pending launch.</p>` : ''}
       ${publicSpecs(row)}<p class="market-note">${esc(row.description)}</p>
       <h3>Inspection and Pickup</h3><p class="market-note">${esc(row.pickup)}</p>`) +
       (seller ? section('Seller Details',`<p><strong>${esc(seller.display_name)}</strong> · ${esc(seller.seller_type)}</p>${seller.mobile ? `<a href="tel:${esc(seller.mobile)}">Call ${esc(seller.mobile)}</a>` : ''}`) : '') +
@@ -1611,6 +1843,8 @@
       fullListingForm.querySelector('[data-suggest-title]')?.addEventListener('click',()=>suggestTitle(fullListingForm));
       fullListingForm.elements.mode.addEventListener('change',()=>configureListingFields(fullListingForm));
       const saveGallery=bindPhotoEditor(fullListingForm.querySelector('[data-directory-gallery]'));
+      if (fullListingForm.dataset.create==='true') enhanceListingForm(fullListingForm);
+      else fullListingForm.elements.state.addEventListener('change',()=>configureListingFields(fullListingForm));
       bind('#market-edit-page','submit',(form,event)=>saveListing(form,event,saveGallery,form.dataset.create==='true'));
     }
     const directoryForm = root.querySelector('#market-directory-create');
