@@ -614,8 +614,9 @@
           editorAccordion('Auction schedule and reserve',`<div class="market-fields">
           <label>Starts (${esc(record.timeZone || 'Australia/Perth')})<input type="datetime-local" name="startsAt" data-content-field${Object.hasOwn(stored,'startsAt')?'':' data-inherited'} value="${esc(local(record.startsAt))}"></label>
           <label>Closes (${esc(record.timeZone || 'Australia/Perth')})<input type="datetime-local" name="closesAt" data-content-field${Object.hasOwn(stored,'closesAt')?'':' data-inherited'} value="${esc(local(record.closesAt))}"></label>
+          <label>Reserve status<select name="reserveStatus" data-content-field${Object.hasOwn(stored,'reserveStatus')?'':' data-inherited'}>${[...new Set(['Reserve not met','Reserve met','No reserve',info.reserve.status])].map(value=>`<option${value===info.reserve.status?' selected':''}>${esc(value)}</option>`).join('')}</select></label>
           <label>Published reserve (AUD)<input type="number" min="1" step="1" name="reserveAmount" data-content-field${Object.hasOwn(stored,'reserveAmount')?'':' data-inherited'} value="${info.reserve.disclosedAmount ?? ''}"></label></div>`+
-          comparisonFacts([['Reserve status',info.reserve.status],['Sample views',info.activity.views],['Sample watchers',info.activity.watchers]])) +
+          comparisonFacts([['Sample views (example data)',info.activity.views],['Sample watchers (example data)',info.activity.watchers]])) +
           editorAccordion('Bid history',adminTable(['Example bid','Amount'],info.steps.map((offset,index)=>[
           String(index+1),money.format(record.price-offset)
         ]),'No example bids.'));
@@ -756,7 +757,7 @@
     const settings = member ? editorAccordion('Provider identity',`<label>Provider name<input name="label" minlength="2" maxlength="140" required value="${esc(record.name)}"></label>`) : editorAccordion('Listing settings',`
       <div class="market-fields">
         <label>${listing?'Listing title':'Provider name'}<input name="label" maxlength="140" minlength="2" required value="${esc(record.title || record.name)}"></label>
-        ${listing?`<label>Price (AUD)<input name="price" type="number" min="0.01" max="999999999.99" step="0.01" required value="${record.price}"></label>`:''}
+        ${listing?`<label>${record.mode==='Hire'?'Weekly rate (AUD)':record.mode==='Auction'?'Opening bid (AUD)':'Price (AUD)'}<input name="price" type="number" min="0.01" max="999999999.99" step="0.01" required value="${record.price}"></label>`:''}
       </div>
       ${listing?'':`<label class="record-editor-check"><input type="checkbox" name="featured" ${record.featured?'checked':''}> Featured in the directory</label>`}
       <label class="record-editor-check"><input type="checkbox" name="hidden" ${record.hidden?'checked':''}> Hide from the website</label>`);

@@ -324,7 +324,7 @@ const brokers = [
       finish:item.content?.colour || lot.finish,
       increment:Number(item.content?.increment) || lot.increment,
       seller:{...lot.seller,...(item.content?.sellerType ? {type:item.content.sellerType} : {}),...(item.content?.sellerLocation ? {location:item.content.sellerLocation} : {}),...(item.content?.sellerAbout ? {about:item.content.sellerAbout} : {})},
-      reserve:item.content?.reserveAmount ? {...lot.reserve,status:lot.reserve.status==='No reserve'?'Reserve not met':lot.reserve.status,disclosedAmount:Number(item.content.reserveAmount)} : lot.reserve,
+      reserve:{...lot.reserve,...(item.content?.reserveAmount ? {status:lot.reserve.status==='No reserve'?'Reserve not met':lot.reserve.status,disclosedAmount:Number(item.content.reserveAmount)} : {}),...(item.content?.reserveStatus ? {status:item.content.reserveStatus} : {})},
       specs:specsOf(item.content),
       description:item.content?.description || lot.description,
       condition:item.content?.conditionNotes || lot.condition,
