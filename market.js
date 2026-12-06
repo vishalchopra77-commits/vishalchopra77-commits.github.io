@@ -34,6 +34,11 @@
   const money = new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'});
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
   const options = values => values.map(value => `<option>${esc(value)}</option>`).join('');
+  // Suggestions for free-text place fields: people can still type any suburb.
+  const australianPlaces = ['Perth','Fremantle','Kwinana','Rockingham','Mandurah','Bunbury','Geraldton','Kalgoorlie','Karratha','Port Hedland','Broome','Sydney','Newcastle','Wollongong','Port Botany','Dubbo','Wagga Wagga','Albury','Melbourne','Geelong','Ballarat','Bendigo','Brisbane','Gold Coast','Sunshine Coast','Toowoomba','Townsville','Cairns','Mackay','Rockhampton','Gladstone','Adelaide','Port Adelaide','Hobart','Launceston','Devonport','Darwin','Alice Springs','Canberra'];
+  const placeList = extra => `<datalist id="au-places">${options([...new Set([...australianPlaces,...(extra || [])].filter(Boolean))].sort())}</datalist>`;
+  const reasonChoices = ['Please add clearer photos of the exterior, doors and interior.','Please add the container size, grade and condition details.','Please check the price and pricing terms.','Please add the exact pickup location and access details.','Please expand the description with useful detail.','Please confirm you have authority to list this container.','Please check the auction start, close and reserve details.'];
+  const reasonChecks = () => `<fieldset class="spec-checks" data-reasons><legend>Common reasons <small>Tick to add to the note</small></legend>${reasonChoices.map(reason=>`<label><input type="checkbox" value="${esc(reason)}"> ${esc(reason)}</label>`).join('')}</fieldset>`;
   const section = (title,body) => `<section class="market-panel"><h2>${title}</h2>${body}</section>`;
   const listingUrl = id => '/market/listing/?id=' + encodeURIComponent(id);
   const date = value => new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
@@ -139,10 +144,10 @@
       <div class="market-fields">
       <label>Display name or business name<input name="display_name" maxlength="120" value="${esc(profile?.display_name || user.user_metadata?.name)}" required></label>
       <label>Seller type<select name="seller_type">${options(['Private Seller','Business Seller'])}</select></label>
-      <label>Mobile number <small>Optional</small><input type="tel" name="mobile" autocomplete="tel" placeholder="+61412345678" value="${esc(profile?.mobile)}"></label>
-      <label>Suburb or city <small>Optional</small><input name="city" maxlength="100" value="${esc(profile?.city)}"></label>
+      <label>Mobile number <small>Optional, with country code</small><input type="tel" name="mobile" autocomplete="tel" placeholder="+61412345678" pattern="\\+[1-9][0-9]{7,14}" title="Use the international format, for example +61412345678" value="${esc(profile?.mobile)}"></label>
+      <label>Suburb or city <small>Optional</small><input name="city" maxlength="100" list="au-places" value="${esc(profile?.city)}"></label>${placeList()}
       <label>State or territory <small>Optional</small><select name="state"><option value="">Select</option>${options(states)}</select></label>
-      <label>Postcode <small>Optional</small><input name="postcode" maxlength="16" value="${esc(profile?.postcode)}"></label>
+      <label>Postcode <small>Optional</small><input name="postcode" maxlength="4" inputmode="numeric" pattern="[0-9]{4}" title="Four-digit Australian postcode" value="${esc(profile?.postcode)}"></label>
       </div><label><input type="checkbox" name="show_mobile" ${profile?.show_mobile ? 'checked' : ''}> Show my mobile number to visitors on my published listings</label>
       <button class="btn">Save Profile</button></form>`);
   }
@@ -578,12 +583,13 @@
         ${select('condition','Condition',['New','Used'],record.condition)}
         ${select('kind','Container type',types,auction ? info.type : content.kind)}
         ${select('colour','Colour',specChoices.colour,auction ? info.finish : own.colour)}
-        <label>Pickup suburb or city<input name="city" maxlength="100" data-content-field${Object.hasOwn(content,'city')?'':' data-inherited'} value="${esc(record.city)}"></label>
+        <label>Pickup suburb or city<input name="city" maxlength="100" list="au-places" data-content-field${Object.hasOwn(content,'city')?'':' data-inherited'} value="${esc(record.city)}"></label>
         ${select('state','State or territory',states,record.state)}
         ${record.mode==='Hire' ? select('hireTerm','Minimum hire term',hireTerms,info.hireTerm) : ''}
         ${['doors','floor','grade','age','gst'].map(key=>select(key,specLabels[key],specChoices[key],own[key])).join('')}
         ${mode.selects.map(([key,label,values])=>select(key,label,values,key==='increment' ? String(info.increment || '') : own[key])).join('')}
       </div>
+      ${placeList(window.marketDemo.all('listings').map(item=>item.city))}
       ${checks('features','Features',specChoices.features)}${checks('handling','Delivery, pickup and access',specChoices.handling)}
       ${checks('terms',record.mode==='Hire'?'Hire terms':record.mode==='Auction'?'Auction terms':'Sale terms',mode.terms)}`;
   }
@@ -667,8 +673,8 @@
       return `<details class="editor-picker" data-directory-choice="${key}"><summary>${label} <span data-choice-count>${current.length} selected</span></summary>
         <fieldset aria-label="${label}">${values.map(value=>`<label class="record-editor-check"><input type="checkbox" value="${esc(value)}"${current.includes(value)?' checked':''}> ${esc(value)}</label>`).join('')}</fieldset></details>`;
     }).join('');
-    const input = (key,label,type='text')=>`<label>${label}<input name="${key}" type="${type}" ${type==='number'?'min="0" max="100000"':key==='town'?'maxlength="100" required':'maxlength="400"'} data-content-field${Object.hasOwn(record.content || {},key)?'':' data-inherited'} value="${esc(record[key])}"></label>`;
-    return editorAccordion('Business and location',`<div class="market-fields">${input('town','Suburb or city')}${select('state','State or territory',states,record.state)}</div>`) +
+    const input = (key,label,type='text')=>`<label>${label}<input name="${key}" type="${type}" ${type==='number'?'min="0" max="100000"':key==='town'?'maxlength="100" required list="au-places"':'maxlength="400"'} data-content-field${Object.hasOwn(record.content || {},key)?'':' data-inherited'} value="${esc(record[key])}"></label>`;
+    return editorAccordion('Business and location',`<div class="market-fields">${input('town','Suburb or city')}${select('state','State or territory',states,record.state)}</div>${placeList(peers.map(peer=>peer.town))}`) +
       editorAccordion('Coverage and services',`<div class="market-fields">
         <label>Service area<input name="coverage" list="directory-coverage" minlength="5" maxlength="400" ${creating?'required':''} data-content-field${Object.hasOwn(record.content || {},'coverage')?'':' data-inherited'} value="${esc(record.coverage)}">
           <datalist id="directory-coverage">${options([...new Set(['Australia-wide',...peers.map(peer=>peer.coverage)].filter(Boolean))])}</datalist>
@@ -858,7 +864,7 @@
         <label id="market-hire-term" hidden>Minimum hire term<select name="hire_term"><option value="">Select a term</option>${selected(hireTerms,row.hire_term)}</select></label>`)}
       ${editorAccordion('Container details',`<label>Listing description and condition notes<textarea name="description" minlength="20" maxlength="5000" rows="7" required>${esc(row.description)}</textarea></label>`)}
       ${editorAccordion('Location and pickup',`<div class="market-fields">
-        <label>Pickup suburb or city<input name="city" maxlength="100" value="${esc(row.city)}" required></label>
+        <label>Pickup suburb or city<input name="city" maxlength="100" list="au-places" value="${esc(row.city)}" required>${placeList()}</label>
         <label>State or territory<select name="state">${selected(states,row.state)}</select></label></div>
         <label>Inspection and pickup instructions<textarea name="pickup" minlength="4" maxlength="1800" rows="4" required>${esc(row.pickup || (creating ? 'Pickup by appointment. Please confirm access and loading with the seller.' : ''))}</textarea></label>`)}
       ${photoEditor(listingPhotos(row),'containers')}
@@ -876,7 +882,7 @@
         <label>Seller<select name="owner">${sellerList.map(seller=>`<option value="${esc(seller.id)}"${seller.id===row.owner_id?' selected':''}>${esc(seller.display_name)}</option>`).join('')}</select></label>
         <label>Status<select name="status">${statusLabels.map(([value,label])=>`<option value="${value}"${value===row.status?' selected':''}>${label}</option>`).join('')}</select></label>
       </div>
-      <label>Note for the seller <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
+      ${reasonChecks()}<label>Note for the seller <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
       <p class="admin-sub">Created ${esc(date(row.created_at))}. Approve, request changes and archive keep working as before. Other status changes are recorded in the audit log.</p>
       <div class="market-actions"><button class="btn">Apply Seller and Status</button></div></form>`) : '';
     return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${statusPanel}${body}</div>`;
@@ -1108,7 +1114,7 @@
           <p class="admin-sub">By ${sellerName(row)} · Submitted ${esc(date(row.created_at))}</p>
           ${row.description ? `<p class="admin-review-desc">${esc(row.description.length>220 ? row.description.slice(0,220)+'…' : row.description)}</p>` : ''}
           <p class="admin-review-links"><a href="${listingUrl(row.id)}" target="_blank" rel="noopener">Open full listing ↗</a>${superadmin && !row.demo ? `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a>` : ''}</p>
-          <form data-review="${row.id}"><label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
+          <form data-review="${row.id}">${reasonChecks()}<label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
           <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form>
         </article>`).join('')}</div>`;
       const chosen = tab==='samples' ? samples : groups[tab === 'drafts' ? 'drafts' : tab];
@@ -1120,7 +1126,7 @@
       const searchForm = `<form class="admin-search workspace-filter" action="/admin/">
         <input type="hidden" name="view" value="listings"><input type="hidden" name="layout" value="${adminLayout}"><input type="hidden" name="tab" value="${tab}">
         <label>Search listings<input type="search" name="q" value="${esc(search)}" placeholder="Listing title" maxlength="120"></label>
-        <label>Seller name<input type="search" name="seller" value="${esc(sellerSearch)}" placeholder="Person or business" maxlength="120"></label>
+        <label>Seller name<input type="search" name="seller" list="admin-sellers" value="${esc(sellerSearch)}" placeholder="Person or business" maxlength="120"><datalist id="admin-sellers">${options([...new Set([...ownerNames.values(),...window.marketDemo.all('listings').map(record=>record.sellerName)].filter(Boolean))].sort())}</datalist></label>
         ${select('type','Type',modes,typeFilter)}${select('size','Size',['10 ft','20 ft','40 ft'],sizeFilter)}${select('condition','Condition',['New','Used'],conditionFilter)}
         <button class="btn">Filter</button>${filterParams() ? `<a href="${adminHref('listings','&tab='+tab+'&layout='+adminLayout)}">Clear</a>` : ''}</form>`;
       const tabNav = `<nav class="admin-period admin-tabs" aria-label="Listing queues">${tabDefs.map(([key,label,count])=>`<a href="${tabHref(key)}"${key===tab?' aria-current="page"':''}>${label} <span class="admin-count">${count}</span></a>`).join('')}</nav>`;
@@ -1367,9 +1373,9 @@
     }
     const quoteFields = group ? `<div class="market-form-grid">
       <label>Container size<select name="containerSize"><option value="">Select if known</option>${options(['10 ft','20 ft','40 ft','Other'])}</select></label>
-      <label>Quantity<input name="quantity" inputmode="numeric" maxlength="3" pattern="[0-9]{1,3}" placeholder="e.g. 1"></label>
-      <label>From <small>Optional</small><input name="origin" maxlength="200" placeholder="Suburb, port or depot"></label>
-      <label>To <small>Optional</small><input name="destination" maxlength="200" placeholder="Suburb, port or depot"></label>
+      <label>Quantity<select name="quantity"><option value="">Select</option>${options([...Array.from({length:10},(_,index)=>String(index+1)),'11 to 25','26 to 50','More than 50'])}</select></label>
+      <label>From <small>Optional</small><input name="origin" maxlength="200" list="au-places" placeholder="Suburb, port or depot"></label>
+      <label>To <small>Optional</small><input name="destination" maxlength="200" list="au-places" placeholder="Suburb, port or depot"></label>${placeList()}
       <label>Needed by <small>Optional</small><input type="date" name="requiredBy"></label></div>` : '';
     const intro = provider ? `<p>Request a quote from <strong>${esc(provider.name)}</strong>.</p>`
       : group ? '<p>You have not chosen a provider. Our team will review your request and pass it to a suitable provider.</p>' : '';
@@ -1540,6 +1546,14 @@
       await start();
       setStatus(action==='hide'?'Demo listings and profiles removed from the website.':'Demo listings and profiles installed.');
     });
+    for (const group of root.querySelectorAll('[data-reasons]')) {
+      group.addEventListener('change',()=>{
+        const note = group.closest('form').elements.note;
+        const reasons = [...group.querySelectorAll('input')].map(box=>box.value);
+        const typed = note.value.split('\n').filter(line=>line.trim() && !reasons.includes(line.trim()));
+        note.value = [...group.querySelectorAll('input:checked')].map(box=>box.value).concat(typed).join('\n').slice(0,2000);
+      });
+    }
     for (const picker of root.querySelectorAll('[data-directory-choice]')) {
       picker.addEventListener('change',()=>{
         picker.querySelector('[data-choice-count]').textContent=picker.querySelectorAll('input:checked').length+' selected';
