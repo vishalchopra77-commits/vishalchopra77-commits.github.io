@@ -219,14 +219,14 @@ if (profile) {
               <label>Company name<input name="company" autocomplete="organization" maxlength="120" required></label>
               <label>Full name<input name="contact" autocomplete="name" maxlength="120" required></label>
               <label>Email<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
-              <label>Phone<input type="tel" name="phone" autocomplete="tel" maxlength="40" required></label>
+              <label>Phone<input type="tel" name="phone" autocomplete="tel" maxlength="40" pattern="[0-9+\\(\\)\\s\\-]{8,20}" title="Enter a phone number, for example 0412 345 678" required></label>
               <label class="direct-wide">Industry <small>Optional</small><select name="industry"><option value="">Select industry</option><option>Construction</option><option>Freight and logistics</option><option>Retail and wholesale</option><option>Manufacturing</option><option>Agriculture</option><option>Personal</option><option>Other</option></select></label>
             </div></fieldset>
             ${brokerProfile ? `
             <fieldset><legend>Import shipment</legend><div class="direct-fields">
               <label>Service needed<select name="service" required><option value="">Select service</option>${carrier.services.map(service => `<option>${service}</option>`).join('')}<option>Not sure</option></select></label>
-              <label>Origin country and city<input name="origin" maxlength="120" placeholder="e.g. China, Shenzhen" required></label>
-              <label>Australian arrival port<input name="port" maxlength="120" placeholder="e.g. Fremantle" required></label>
+              <label>Origin country and city<input name="origin" list="origin-places" maxlength="120" placeholder="e.g. China, Shenzhen" required><datalist id="origin-places"><option>China, Shanghai</option><option>China, Shenzhen</option><option>China, Ningbo</option><option>China, Guangzhou</option><option>China, Qingdao</option><option>Hong Kong</option><option>Singapore</option><option>Malaysia, Port Klang</option><option>Vietnam, Ho Chi Minh City</option><option>Thailand, Laem Chabang</option><option>Indonesia, Jakarta</option><option>India, Mumbai</option><option>Japan, Yokohama</option><option>South Korea, Busan</option><option>New Zealand, Auckland</option><option>United States, Los Angeles</option><option>United Kingdom, Felixstowe</option><option>Germany, Hamburg</option><option>Italy, Genoa</option><option>United Arab Emirates, Dubai</option></datalist></label>
+              <label>Australian arrival port<select name="port" required><option value="">Select port</option><option>Fremantle (Perth)</option><option>Port Botany (Sydney)</option><option>Melbourne</option><option>Brisbane</option><option>Adelaide</option><option>Darwin</option><option>Hobart</option><option>Other or not sure</option></select></label>
               <label>Expected arrival <small>Optional</small><input type="date" name="arrival"></label>
               <label>Shipment size<select name="shipment"><option value="">Select if known</option><option>Full container (FCL)</option><option>Shared container (LCL)</option><option>Other or unsure</option></select></label>
               <label>Commodity <small>Optional</small><select name="commodity"><option value="">Select if known</option>${carrier.commodities.map(item => `<option>${item}</option>`).join('')}<option>Other</option></select></label>

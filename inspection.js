@@ -100,7 +100,7 @@
         <label data-business hidden>Business name<input name="business" maxlength="120" autocomplete="organization" disabled></label>
         <label>Full name<input name="name" autocomplete="name" maxlength="120" required></label>
         <label>Email<input type="email" name="email" autocomplete="email" maxlength="120" required></label>
-        <label>Phone<input type="tel" name="phone" autocomplete="tel" maxlength="40" required></label>
+        <label>Phone<input type="tel" name="phone" autocomplete="tel" maxlength="40" pattern="[0-9+\\(\\)\\s\\-]{8,20}" title="Enter a phone number, for example 0412 345 678" required></label>
       </div>${provider ? '' : '<button class="btn inspection-step" type="button" data-continue>Continue to Inspection Details</button>'}</fieldset>
       <div class="inspection-job" ${provider ? '' : 'hidden'} data-job>
       <fieldset><legend>Inspection requirements</legend><div class="direct-fields">
@@ -116,7 +116,7 @@
         <label>Container size<select name="size" required><option value="">Select size</option><option>10 ft</option><option>20 ft</option><option>40 ft</option><option>Other / not sure</option></select></label>
         <label>Container type<select name="equipment" data-equipment required><option value="">Select type</option><option>Not sure</option></select></label>
         <label>Number of containers<input type="number" name="quantity" min="1" max="10000" value="1" required></label>
-        <label>Container IDs <small>Optional</small><input name="ids" maxlength="250" placeholder="e.g. ABCU1234567"></label>
+        <label>Container IDs <small>Optional</small><input name="ids" maxlength="250" pattern="([A-Za-z]{4}[0-9]{7}[ ,]*)*" title="Four letters then seven digits, for example ABCU1234567. Separate several with commas." placeholder="e.g. ABCU1234567"></label>
         <label class="direct-wide">Report requirements or known damage <small>Optional</small><textarea name="notes" rows="3" maxlength="1200" placeholder="Include photos needed, damage, loaded or empty status, or special access instructions."></textarea></label>
       </div></fieldset>
       <button class="btn" type="submit">Review Request</button>
