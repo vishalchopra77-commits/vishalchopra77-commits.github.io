@@ -70,17 +70,24 @@
   }
   let rates = {...FALLBACK};
   let ratesLive = false;
+  let ratesDate = '';
+  const REFRESH_MS = 4*3600*1000;
+  const publicPage = () => !['admin','account','submit'].includes(document.body?.dataset.marketPage);
   try {
     const cached = JSON.parse(store.get('cj-rates') || 'null');
-    if (cached?.rates?.USD) { rates = {...FALLBACK,...cached.rates}; ratesLive = true; }
-    if (!cached || Date.now()-cached.t > 12*3600*1000) refreshRates();
-  } catch { refreshRates(); }
-  async function refreshRates() {
+    if (cached?.rates?.USD) { rates = {...FALLBACK,...cached.rates}; ratesLive = true; ratesDate = cached.date || ''; }
+    if (!cached || Date.now()-cached.t > REFRESH_MS) refreshRates(!cached);
+  } catch { refreshRates(true); }
+  async function refreshRates(first) {
     try {
       const response = await fetch('https://api.frankfurter.dev/v1/latest?base=USD',{signal:AbortSignal.timeout(5000)});
       if (!response.ok) return;
       const data = await response.json();
-      if (data?.rates) { store.set('cj-rates',JSON.stringify({t:Date.now(),rates:{USD:1,...data.rates}})); }
+      if (data?.rates) {
+        store.set('cj-rates',JSON.stringify({t:Date.now(),date:data.date || '',rates:{USD:1,...data.rates}}));
+        // A first-time visitor was shown approximate fallback prices: reload once so they see the real rates.
+        if (first && publicPage() && !sessionStorage.getItem('cj-rates-reloaded')) { sessionStorage.setItem('cj-rates-reloaded','1'); location.reload(); }
+      }
     } catch { /* keep cached or fallback rates */ }
   }
 
@@ -108,9 +115,9 @@
     const source = from || 'AUD';
     const target = options.target || currency();
     const converted = convert(value,source,target);
-    if (source===target || converted===null) return fmt(value,source,options.digits);
+    if (source===target || converted===null) return fmt(value,source,options.digits)+' '+source;
     const rounded = Math.abs(converted) >= 100 ? Math.round(converted) : Math.round(converted*100)/100;
-    return '≈ '+fmt(rounded,target,Math.abs(converted) >= 100 ? 0 : 2);
+    return '≈ '+fmt(rounded,target,Math.abs(converted) >= 100 ? 0 : 2)+' '+target;
   };
   const listedNote = (value,from) => {
     const source = from || 'AUD';
@@ -127,7 +134,7 @@
   const zoneOptions = selected => (ZONES.includes(selected) || !selected ? ZONES : [...ZONES,selected].sort()).map(zone=>`<option${zone===selected?' selected':''}>${esc(zone)}</option>`).join('');
 
   window.cjWorld = {countries:COUNTRIES,regions:REGIONS,zones:ZONES,convertible:CONVERTIBLE,countryName,currencyFor,dialFor,zoneFor,country,currency,fmt,convert,price,listedNote,
-    countryOptions,currencyOptions,zoneOptions,ratesLive:()=>ratesLive,
+    countryOptions,currencyOptions,zoneOptions,ratesLive:()=>ratesLive,ratesDate:()=>ratesDate,
     setCountry(code) { store.set('cj-country',code); store.del('cj-currency'); },
     setCurrency(code) { store.set('cj-currency',code); }};
 
@@ -143,9 +150,18 @@
     box.innerHTML = `<summary aria-label="Country and currency: ${esc(countryName(place))}, ${current}"><span aria-hidden="true">🌐</span> ${place} · ${current}</summary>
       <div class="cj-region-panel"><label>Country<select data-cj-country>${countryOptions(place)}</select></label>
       <label>Currency<select data-cj-currency>${currencyOptions(current)}</select></label>
-      <p>Prices are converted for your convenience and are approximate. You pay in the currency the seller lists.</p></div>`;
+      <p>Prices are converted for your convenience and are approximate. You pay in the currency the seller lists.</p>
+      <p data-cj-rate-note>${ratesLive ? 'Rates: European Central Bank reference rates'+(ratesDate ? ', '+esc(ratesDate) : '')+'. Refreshed every few hours.' : 'Live rates are unavailable, so approximate built-in rates are being used.'}</p></div>`;
     const menu = nav.querySelector('.menu');
     nav.insertBefore(box,menu || null);
+    const footer = document.querySelector('.footer-bottom');
+    if (footer && !footer.querySelector('[data-cj-footer-region]')) {
+      const link = document.createElement('button');
+      link.type = 'button'; link.className = 'cj-footer-region'; link.dataset.cjFooterRegion = '1';
+      link.textContent = `${countryName(place)} · ${current}: change`;
+      link.addEventListener('click',()=>{ box.open = true; box.scrollIntoView({block:'center',behavior:'smooth'}); box.querySelector('select')?.focus(); });
+      footer.append(link);
+    }
     box.querySelector('[data-cj-country]').addEventListener('change',event=>{ window.cjWorld.setCountry(event.target.value); location.reload(); });
     box.querySelector('[data-cj-currency]').addEventListener('change',event=>{ window.cjWorld.setCurrency(event.target.value); location.reload(); });
   }
