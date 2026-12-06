@@ -39,6 +39,47 @@
   const placeList = extra => `<datalist id="au-places">${options([...new Set([...australianPlaces,...(extra || [])].filter(Boolean))].sort())}</datalist>`;
   const reasonChoices = ['Please add clearer photos of the exterior, doors and interior.','Please add the container size, grade and condition details.','Please check the price and pricing terms.','Please add the exact pickup location and access details.','Please expand the description with useful detail.','Please confirm you have authority to list this container.','Please check the auction start, close and reserve details.'];
   const stateZones = {WA:'Australia/Perth',NT:'Australia/Darwin',SA:'Australia/Adelaide',QLD:'Australia/Brisbane',NSW:'Australia/Sydney',ACT:'Australia/Sydney',VIC:'Australia/Melbourne',TAS:'Australia/Hobart'};
+  const world = () => window.cjWorld;
+  const listingZone = source => {
+    const get = name => source.elements ? source.elements[name]?.value : source[name];
+    return get('time_zone') || (world() ? world().zoneFor(get('country') || 'AU',get('state')) : stateZones[get('state')] || stateZones.WA);
+  };
+  const nativeMoney = (value,row) => world() ? world().fmt(value,row?.currency || 'AUD') : money.format(value);
+  const shownPrice = (value,row) => world() ? world().price(value,row?.currency || 'AUD') : money.format(value);
+  const listedAt = (value,row) => world() ? world().listedNote(value,row?.currency || 'AUD') : '';
+  const regionList = country => `<datalist id="region-list">${options(world()?.regions[country] || [])}</datalist>`;
+  const wideLabel = country => (world() ? world().countryName(country || 'AU') : 'Australia')+'-wide';
+  const coverageChoices = country => [wideLabel(country),...(world()?.regions[country || 'AU'] || [])].map(value=>`<label><input type="checkbox" value="${esc(value)}"> ${esc(value)}</label>`).join('');
+  function syncLocale(form,trigger) {
+    const w = world();
+    if (!w || !form.elements.country) return;
+    const country = form.elements.country.value;
+    const regions = w.regions[country] || [];
+    const list = form.querySelector('#region-list');
+    if (list) list.innerHTML = options(regions);
+    const state = form.elements.state;
+    if (state && state.tagName === 'INPUT') {
+      if (trigger === 'country' && regions.length && !regions.includes(state.value)) state.value = '';
+      state.setCustomValidity(regions.length && state.value && !regions.includes(state.value) ? 'Choose a region from the list.' : '');
+    }
+    if (trigger === 'country') {
+      const currency = form.elements.currency;
+      if (currency && !currency.dataset.touched) currency.value = w.currencyFor(country);
+    }
+    const picks = form.querySelector('[data-coverage-picks]');
+    if (picks && trigger === 'country') {
+      picks.querySelectorAll('label').forEach(label=>label.remove());
+      picks.insertAdjacentHTML('beforeend',coverageChoices(country));
+    }
+    const zone = form.elements.time_zone;
+    if (zone && !zone.dataset.touched) zone.value = w.zoneFor(country,state?.value);
+  }
+  function bindLocale(form) {
+    syncLocale(form);
+    form.elements.country.addEventListener('change',()=>{ syncLocale(form,'country'); form.elements.state?.dispatchEvent(new Event('change',{bubbles:true})); });
+    form.elements.state?.addEventListener('input',()=>syncLocale(form));
+    for (const name of ['currency','time_zone']) form.elements[name]?.addEventListener('change',event=>{ event.target.dataset.touched = '1'; if (name==='currency') form.dispatchEvent(new Event('currency-change')); });
+  }
   const zoneOffsetMs = (zone,ms) => {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:zone,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(ms)).filter(part=>part.type!=='literal').map(part=>[part.type,Number(part.value)]));
     return Date.UTC(parts.year,parts.month-1,parts.day,parts.hour,parts.minute,parts.second)-ms;
@@ -56,7 +97,7 @@
     return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
   };
   const zoneName = zone => new Intl.DateTimeFormat('en-AU',{timeZone:zone,timeZoneName:'short'}).formatToParts(new Date()).find(part=>part.type==='timeZoneName')?.value || zone;
-  const zonedDate = (value,state) => { const zone = stateZones[state] || stateZones.WA; return new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(value))+' '+zoneName(zone); };
+  const zonedDate = (value,state,country,zoneName_) => { const zone = zoneName_ || (world() ? world().zoneFor(country || 'AU',state) : stateZones[state] || stateZones.WA); return new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(value))+' '+zoneName(zone); };
   const exclusiveTerms = [['Delivery and collection included','Delivery and collection extra']];
   const reasonChecks = () => `<fieldset class="spec-checks" data-reasons><legend>Common reasons <small>Tick to add to the note</small></legend>${reasonChoices.map(reason=>`<label><input type="checkbox" value="${esc(reason)}"> ${esc(reason)}</label>`).join('')}</fieldset>`;
   const section = (title,body) => `<section class="market-panel"><h2>${title}</h2>${body}</section>`;
@@ -168,8 +209,9 @@
       <label>Seller type<select name="seller_type">${options(['Private Seller','Business Seller'])}</select></label>
       <label>Mobile number <small>Optional, with country code</small><input type="tel" name="mobile" autocomplete="tel" placeholder="+61412345678" pattern="\\+[1-9][0-9]{7,14}" title="Use the international format, for example +61412345678" value="${esc(profile?.mobile)}"></label>
       <label>Suburb or city <small>Optional</small><input name="city" maxlength="100" list="au-places" value="${esc(profile?.city)}"></label>${placeList()}
-      <label>State or territory <small>Optional</small><select name="state"><option value="">Select</option>${options(states)}</select></label>
-      <label>Postcode <small>Optional</small><input name="postcode" maxlength="4" inputmode="numeric" pattern="[0-9]{4}" title="Four-digit Australian postcode" value="${esc(profile?.postcode)}"></label>
+      <label>Country<select name="country">${world() ? world().countryOptions(profile?.country || world().country()) : '<option value="AU">Australia</option>'}</select></label>
+      <label>State, province or region <small>Optional</small><input name="state" list="region-list" maxlength="60" value="${esc(profile?.state)}"></label>${regionList(profile?.country || world()?.country() || 'AU')}
+      <label>Postcode or ZIP <small>Optional</small><input name="postcode" maxlength="16" value="${esc(profile?.postcode)}"></label>
       </div><label><input type="checkbox" name="show_mobile" ${profile?.show_mobile ? 'checked' : ''}> Show my mobile number to visitors on my published listings</label>
       <button class="btn">Save Profile</button></form>`);
   }
@@ -374,7 +416,7 @@
         ]),'You have no directory profiles yet. Choose Add Directory Profile to create one.')+'<p class="market-note">After you send a profile or a change, it stays hidden until our team approves it, usually within 1 business day.</p>');
       }
     } else {
-      const listings = () => api.from('market_listings').select('id,title,mode,status,created_at,size,kind,condition,price,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
+      const listings = () => api.from('market_listings').select('id,title,mode,status,created_at,size,kind,condition,price,currency,country,city,state,description,pickup,hire_term,starts_at,closes_at,photo_path,gallery')
         .eq('owner_id',user.id).eq('demo',false).order('created_at',{ascending:false});
       const statusFilter = ['draft','pending','changes_requested','published','archived'].includes(query.get('status')) ? query.get('status') : '';
       let request = listings();
@@ -447,9 +489,17 @@
     form.elements.starts_at.required = auction;
     form.elements.closes_at.required = auction;
     form.elements.hire_term.required = hire;
-    const zone = stateZones[form.elements.state.value] || stateZones.WA;
+    const zone = listingZone(form);
     for (const note of form.querySelectorAll('[data-zone-note]')) note.textContent = `(${zoneName(zone)}, pickup state time)`;
-    root.querySelector('#market-price-label').textContent = auction ? 'Opening bid (AUD)' : hire ? 'Weekly rate (AUD)' : 'Price (AUD)';
+    const cur = form.elements.currency?.value || 'AUD';
+    root.querySelector('#market-price-label').textContent = auction ? `Opening bid (${cur})` : hire ? `Weekly rate (${cur})` : `Price (${cur})`;
+    for (const note of form.querySelectorAll('[data-currency-label]')) note.textContent = cur;
+  }
+
+  async function saveLocale(id,data) {
+    if (!data.country || !data.currency) return;
+    const result = await api.rpc('set_listing_locale',{p_id:id,p_country:data.country,p_currency:data.currency,p_time_zone:data.time_zone || null});
+    if (result.error) throw new Error(result.error.message.includes('Could not find the function') ? 'Country and currency need migration 023.' : result.error.message);
   }
 
   async function uploadListingPhoto(photo, folder = 'listings') {
@@ -475,7 +525,7 @@
     if (!photos) errors.push('Add at least one photo.');
     else if (photos<3) warnings.push('Listings with 3 or more photos get more enquiries.');
     if (mode==='Auction') {
-      const zone = stateZones[data.state] || stateZones.WA;
+      const zone = listingZone(data);
       if (!data.starts_at || !data.closes_at) errors.push('Choose the auction opening and closing times.');
       else {
         const start = new Date(zonedToIso(data.starts_at,zone));
@@ -514,7 +564,7 @@
       const {errors,warnings} = listingProblems(form);
       const data = formData(form);
       const row = {...data,specs:collectSpecs(form,data.mode)};
-      const zone = stateZones[data.state] || stateZones.WA;
+      const zone = listingZone(data);
       const thumbs = [...form.querySelectorAll('[data-directory-gallery] li .admin-thumb')].map(node=>node.outerHTML).join('');
       const items = [...errors.map(text=>`<li class="is-error">✗ ${esc(text)}</li>`),...warnings.map(text=>`<li class="is-warning">! ${esc(text)}</li>`)];
       review.innerHTML = `<h2>Review your listing</h2>
@@ -522,8 +572,8 @@
         <article class="listing-preview"><p class="admin-sub">This is how buyers will see your listing.</p>
         <h3>${esc(row.title)}</h3><p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}</p>
         ${thumbs ? `<div class="listing-preview-photos">${thumbs}</div>` : ''}
-        <p><strong>${money.format(Number(row.price)||0)}</strong> ${row.mode==='Hire' ? 'per week · '+esc(row.hire_term) : row.mode==='Auction' ? 'opening bid' : ''}</p>
-        ${row.mode==='Auction' && row.starts_at && row.closes_at ? `<p>Opens ${esc(zonedDate(zonedToIso(row.starts_at,zone),row.state))} · Closes ${esc(zonedDate(zonedToIso(row.closes_at,zone),row.state))}</p>` : ''}
+        <p><strong>${nativeMoney(Number(row.price)||0,row)}</strong> ${row.mode==='Hire' ? 'per week · '+esc(row.hire_term) : row.mode==='Auction' ? 'opening bid' : ''}</p>
+        ${row.mode==='Auction' && row.starts_at && row.closes_at ? `<p>Opens ${esc(zonedDate(zonedToIso(row.starts_at,zone),row.state,row.country,row.time_zone))} · Closes ${esc(zonedDate(zonedToIso(row.closes_at,zone),row.state,row.country,row.time_zone))}</p>` : ''}
         ${publicSpecs(row)}<p class="market-note">${esc(row.description)}</p><h4>Inspection and pickup</h4><p class="market-note">${esc(row.pickup)}</p></article>`;
     }
     function show(next) {
@@ -554,7 +604,7 @@
     const autoTitle = () => { if (!title.value || title.value===form.dataset.autoTitle) suggestTitle(form); };
     const setDefaults = () => {
       if (mode.value!=='Auction') return;
-      const zone = stateZones[state.value] || stateZones.WA;
+      const zone = listingZone(form);
       if (!starts_at.value) starts_at.value = isoToZonedInput(new Date(Date.now()+3*86400000).toISOString(),zone).slice(0,10)+'T09:00';
       if (!closes_at.value) closes_at.value = isoToZonedInput(new Date(Date.now()+10*86400000).toISOString(),zone).slice(0,10)+'T17:00';
       if (incrementField && !incrementField.value) incrementField.value = '50';
@@ -583,7 +633,9 @@
     }
     if (!restored && !listingId) {
       if (profile?.city) city.value = profile.city;
-      if (profile?.state && [...state.options].some(option=>option.value===profile.state)) state.value = profile.state;
+      if (profile?.country && form.elements.country) { form.elements.country.value = profile.country; syncLocale(form,'country'); }
+      if (profile?.state) state.value = profile.state;
+      syncLocale(form);
     }
     configureListingFields(form);
     autoTitle();
@@ -591,9 +643,11 @@
     for (const control of [mode,size,kind,condition]) control.addEventListener('change',()=>{ autoTitle(); setDefaults(); });
     city.addEventListener('input',autoTitle);
     state.addEventListener('change',()=>configureListingFields(form));
+    form.addEventListener('currency-change',()=>configureListingFields(form));
+    form.elements.time_zone?.addEventListener('change',()=>configureListingFields(form));
     starts_at.addEventListener('change',()=>{
       if (!starts_at.value) return;
-      const zone = stateZones[state.value] || stateZones.WA;
+      const zone = listingZone(form);
       if (!closes_at.value || zonedToIso(closes_at.value,zone)<=zonedToIso(starts_at.value,zone)) {
         closes_at.value = isoToZonedInput(new Date(new Date(zonedToIso(starts_at.value,zone)).getTime()+7*86400000).toISOString(),zone);
       }
@@ -738,7 +792,7 @@
       const {errors} = listingProblems(form);
       if (errors.length) throw new Error(`Please fix ${errors.length} item${errors.length===1?'':'s'} in the checklist: ${errors[0]}`);
     }
-    const zone = stateZones[data.state] || stateZones.WA;
+    const zone = listingZone(data);
     const startIso = auction && data.starts_at ? zonedToIso(data.starts_at,zone) : '';
     const closeIso = auction && data.closes_at ? zonedToIso(data.closes_at,zone) : '';
     if (auction && new Date(closeIso) <= new Date(startIso)) throw new Error('Choose an opening time before the closing time.');
@@ -755,6 +809,7 @@
     if (creating) {
       draftId = await unwrap(api.rpc('save_listing_with_gallery',{...payload,p_id:draftId,p_send_for_review:wantsReview}));
       await saveListingSpecs(draftId,specs);
+      await saveLocale(draftId,data);
       try { localStorage.removeItem('cj-listing-draft-'+user.id); } catch { /* storage unavailable */ }
       const listUrl = isStaff()?'/admin/?view=listings':'/account/?view=listings';
       root.innerHTML = signedInPanel() + section(wantsReview?'Listing sent for review':'Draft saved',
@@ -764,6 +819,7 @@
       window.scrollTo({top:0});
     } else {
       await unwrap(api.rpc('edit_listing_with_gallery',{...payload,p_id:form.dataset.listingId}));
+      await saveLocale(form.dataset.listingId,data);
       await saveListingSpecs(form.dataset.listingId,specs);
       await start();
       setStatus(page==='account'?'Listing changes submitted for review.':'Listing changes saved.');
@@ -1005,12 +1061,14 @@
         <fieldset aria-label="${label}">${values.map(value=>`<label class="record-editor-check"><input type="checkbox" value="${esc(value)}"${current.includes(value)?' checked':''}> ${esc(value)}</label>`).join('')}</fieldset></details>`;
     }).join('');
     const input = (key,label,type='text')=>`<label>${label}<input name="${key}" type="${type}" ${type==='number'?'min="0" max="100000"':key==='town'?'maxlength="100" required list="au-places"':'maxlength="400"'} data-content-field${Object.hasOwn(record.content || {},key)?'':' data-inherited'} value="${esc(record[key])}"></label>`;
-    return editorAccordion('Business and location',`<div class="market-fields">${input('town','Suburb or city')}${select('state','State or territory',states,record.state)}</div>${placeList(peers.map(peer=>peer.town))}`) +
+    return editorAccordion('Business and location',`<div class="market-fields">${input('town','Suburb or city')}
+      <label>Country<select name="country" data-content-field${Object.hasOwn(record.content || {},'country')?'':' data-inherited'}>${world() ? world().countryOptions(record.country || 'AU') : '<option value="AU">Australia</option>'}</select></label>
+      <label>State, province or region<input name="state" list="region-list" maxlength="60" required data-content-field${Object.hasOwn(record.content || {},'state')?'':' data-inherited'} value="${esc(record.state)}"></label></div>${regionList(record.country || 'AU')}${placeList(peers.map(peer=>peer.town))}`) +
       editorAccordion('Coverage and services',`<div class="market-fields">
         <label>Service area<input name="coverage" list="directory-coverage" minlength="5" maxlength="400" ${creating?'required':''} data-content-field${Object.hasOwn(record.content || {},'coverage')?'':' data-inherited'} value="${esc(record.coverage)}">
-          <datalist id="directory-coverage">${options([...new Set(['Australia-wide',...peers.map(peer=>peer.coverage)].filter(Boolean))])}</datalist>
+          <datalist id="directory-coverage">${options([...new Set([wideLabel(record.country),...peers.map(peer=>peer.coverage)].filter(Boolean))])}</datalist>
         </label>
-        <fieldset class="spec-checks" data-coverage-picks><legend>Quick pick for the service area <small>Tick to fill the field above</small></legend>${['Australia-wide',...states].map(value=>`<label><input type="checkbox" value="${value}"> ${value}</label>`).join('')}</fieldset>
+        <fieldset class="spec-checks" data-coverage-picks><legend>Quick pick for the service area <small>Tick to fill the field above</small></legend>${coverageChoices(record.country)}</fieldset>
         ${choices}</div>`) +
       (group==='brokers'?editorAccordion('Trade lanes',`<div class="market-fields">${input('route','Example trade lane')}</div>`):group==='carriers'?editorAccordion('Transport routes and fleet',`<div class="market-fields">${input('origins','Pickup areas')}${input('destinations','Delivery areas')}${input('route','Example route')}${input('fleet','Fleet size','number')}</div>`):'');
   }
@@ -1209,7 +1267,9 @@
     const canEdit = creating || ['draft','pending','published','changes_requested'].includes(row.status) && (!member || row.status==='published');
     const selected = (values,current) => [...new Set([...values,current].filter(Boolean))].map(value=>
       `<option${value===current?' selected':''}>${esc(value)}</option>`).join('');
-    const zone = stateZones[row.state || profile?.state] || stateZones.WA;
+    const rowCountry = row.country || profile?.country || 'AU';
+    const rowCurrency = row.currency || (world() ? world().currencyFor(rowCountry) : 'AUD');
+    const zone = row.time_zone || (world() ? world().zoneFor(rowCountry,row.state || profile?.state) : stateZones.WA);
     const dateInput = value => value ? isoToZonedInput(value,zone) : '';
     const reserve = canEdit && row.id && row.mode==='Auction' ? await unwrap(api.rpc('my_listing_reserve',{p_id:row.id})) : null;
     const body = canEdit ? `<form class="record-editor-form" id="market-edit-page" data-create="${creating}" data-listing-id="${esc(row.id)}">
@@ -1222,17 +1282,21 @@
       </div><p><button type="button" class="text-btn" data-suggest-title>Reset the title from these choices</button></p>`)}
       ${editorAccordion('Container specifications',specFields(row.specs || {},row.mode))}
       ${editorAccordion('Pricing and terms',`
-        <label><span id="market-price-label">Price (AUD)</span><input name="price" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(row.price)}" required></label>
+        <div class="market-fields">
+        <label>Currency <small>The currency buyers pay in</small><select name="currency">${world() ? world().currencyOptions(rowCurrency,true) : '<option>AUD</option>'}</select></label>
+        <label><span id="market-price-label">Price (${rowCurrency})</span><input name="price" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(row.price)}" required></label></div>
         <div class="market-fields" id="market-auction-fields" hidden>
           <label>Starts <small data-zone-note>(${esc(zoneName(zone))})</small><input type="datetime-local" name="starts_at" value="${esc(dateInput(row.starts_at))}"></label>
           <label>Closes <small data-zone-note>(${esc(zoneName(zone))})</small><input type="datetime-local" name="closes_at" value="${esc(dateInput(row.closes_at))}"></label>
-          <label>Private reserve (AUD)<input name="reserve" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(reserve)}"></label>
+          <label>Auction time zone<select name="time_zone">${world() ? world().zoneOptions(zone) : '<option>Australia/Perth</option>'}</select></label>
+          <label>Private reserve (<span data-currency-label>${rowCurrency}</span>)<input name="reserve" type="number" min="0.01" max="999999999.99" step="0.01" value="${esc(reserve)}"></label>
         </div>
         <label id="market-hire-term" hidden>Minimum hire term<select name="hire_term"><option value="">Select a term</option>${selected(hireTerms,row.hire_term)}</select></label>`)}
       ${editorAccordion('Container details',`<label>Listing description and condition notes<textarea name="description" minlength="20" maxlength="5000" rows="7" required>${esc(row.description)}</textarea></label>`)}
       ${editorAccordion('Location and pickup',`<div class="market-fields">
+        <label>Country<select name="country">${world() ? world().countryOptions(rowCountry) : '<option value="AU">Australia</option>'}</select></label>
         <label>Pickup suburb or city<input name="city" maxlength="100" list="au-places" value="${esc(row.city)}" required>${placeList()}</label>
-        <label>State or territory<select name="state">${selected(states,row.state)}</select></label></div>
+        <label>State, province or region<input name="state" list="region-list" maxlength="60" value="${esc(row.state || (creating ? profile?.state : '') || '')}" required></label>${regionList(rowCountry)}</div>
         <label>Inspection and pickup instructions<textarea name="pickup" minlength="4" maxlength="1800" rows="4" required>${esc(row.pickup || (creating ? 'Pickup by appointment. Please confirm access and loading with the seller.' : ''))}</textarea></label>`)}
       ${photoEditor(listingPhotos(row),'containers')}
       ${creating?`<label class="record-editor-check"><input type="checkbox" name="authority"> I have authority to list this container and confirm the details are accurate.</label>`:''}
@@ -1418,7 +1482,7 @@
       const pageNumber = Math.min(400,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
       const matchingOwners = sellerSearch ? await unwrap(api.from('profiles').select('id,display_name')
         .ilike('display_name','%'+sellerSearch+'%')) : null;
-      let request = api.from('market_listings').select('id,title,mode,status,demo,city,state,price,photo_path,owner_id,description,pickup,size,condition,hire_term,starts_at,closes_at,created_at')
+      let request = api.from('market_listings').select('id,title,mode,status,demo,city,state,country,currency,price,photo_path,owner_id,description,pickup,size,condition,hire_term,starts_at,closes_at,created_at')
         .in('status',!superadmin ? ['pending','published'] : ['pending','published','draft','changes_requested','archived']).order('created_at',{ascending:false}).limit(200);
       if (typeFilter) request = request.eq('mode',typeFilter);
       if (sizeFilter) request = request.eq('size',sizeFilter);
@@ -1451,7 +1515,7 @@
       const filterParams = () => (typeFilter?'&type='+encodeURIComponent(typeFilter):'')+(sizeFilter?'&size='+encodeURIComponent(sizeFilter):'')+(conditionFilter?'&condition='+encodeURIComponent(conditionFilter):'')+
         (search?'&q='+encodeURIComponent(search):'')+(sellerSearch?'&seller='+encodeURIComponent(sellerSearch):'');
       const tabHref = key => adminHref('listings','&tab='+key+filterParams()+'&layout='+adminLayout);
-      const priceLabel = row => money.format(row.price) + (row.mode==='Hire' ? ' per week' : row.mode==='Auction' ? ' opening bid' : '');
+      const priceLabel = row => nativeMoney(row.price,row) + (row.mode==='Hire' ? ' per week' : row.mode==='Auction' ? ' opening bid' : '');
       const specs = row => [sizeText(row.size),row.condition].filter(Boolean).join(' · ') + (row.mode==='Auction' && row.closes_at ? ` · closes ${date(row.closes_at)}` : '');
       const thumb = row => row.photo_path ? adminPhoto(row) : '<span class="admin-thumb admin-thumb-empty" aria-hidden="true"></span>';
       const sellerName = row => esc(ownerNames.get(row.owner_id) || 'Seller profile unavailable');
@@ -1549,7 +1613,7 @@
           <div class="admin-stat-strip">${field('Seller type',profile?.seller_type)}${field('Location',[profile?.city,profile?.state,profile?.postcode].filter(Boolean).join(', '))}${field('Mobile',profile?.mobile)}${field('Enquiries sent',counts?.sent)}${field('Enquiries received',counts?.received)}</div>
           ${account.placeholder ? '<p class="admin-notice">Placeholder account for sample website content. It cannot sign in.</p>' : ''}`) +
           section(`Listings · ${userListings.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userListings.map(item=>[
-            esc(item.title),esc(item.mode),esc(item.city+', '+item.state),esc(money.format(item.price)),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(String(item.status).replaceAll('_',' '))}</span>`,
+            esc(item.title),esc(item.mode),esc(item.city+', '+item.state),esc(nativeMoney(item.price,item)),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(String(item.status).replaceAll('_',' '))}</span>`,
             `<a href="${recordEditHref('/admin/','listings',item.id)}">Edit</a> · <button type="button" class="text-btn danger" data-delete-listing="${esc(item.id)}" data-title="${esc(item.title)}">Delete</button>`]),'This user has no listings.')) +
           (userSamples.length ? section(`Sample listings · ${userSamples.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userSamples.map(item=>{
             const record = window.marketDemo.all('listings').find(entry=>String(entry.id)===item.record_id);
@@ -1725,7 +1789,7 @@
   }
 
   async function marketPage() {
-    let request = api.from('market_listings').select('id,title,mode,size,price,city,state,demo,photo_path')
+    let request = api.from('market_listings').select('id,title,mode,size,price,currency,country,city,state,demo,photo_path')
       .eq('status','published').order('created_at',{ascending:false}).limit(100);
     const mode = query.get('mode');
     if (modes.includes(mode)) request = request.eq('mode',mode);
@@ -1733,7 +1797,7 @@
     return `<div class="market-actions"><a class="outline" href="/market/">All Listings</a>${modes.map(value=>`<a class="outline" href="/market/?mode=${encodeURIComponent(value)}">${value}</a>`).join('')}${user ? '<a class="btn" href="/account/">My Account</a>' : '<a class="btn" href="/account/">Join or Sign In</a>'}</div>
       <div class="market-list">${records.map(record=>`<article class="market-panel"><img class="market-photo" data-path="${esc(record.photo_path)}" alt="Photo for ${esc(record.title)}" hidden>
       <h2>${esc(record.title)}</h2><p>${esc(record.mode)} · ${esc(record.city)}, ${esc(record.state)}${record.demo ? ' · Demo' : ''}</p>
-      <p><strong>${money.format(record.price)}</strong>${record.mode==='Hire' ? ' per week' : record.mode==='Auction' ? ' opening bid' : ''}</p>
+      <p><strong>${shownPrice(record.price,record)}</strong>${record.mode==='Hire' ? ' per week' : record.mode==='Auction' ? ' opening bid' : ''}${listedAt(record.price,record) ? `<br><small>${esc(listedAt(record.price,record))}</small>` : ''}</p>
       <a class="outline" href="${listingUrl(record.id)}">View Listing</a></article>`).join('') || '<p>No published listings in this category yet.</p>'}</div>`;
   }
 
@@ -1767,8 +1831,8 @@
     return `<div class="market-actions"><a class="outline" href="/market/">Browse Marketplace</a></div>` +
       section(esc(row.title),`<p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}${row.demo ? ' · Demo' : ''}</p>
       ${publicListingGallery(row)}
-      <p><strong>${money.format(row.price)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}</p>
-      ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state))} · Closes ${esc(zonedDate(row.closes_at,row.state))}. Live bidding is pending launch.</p>` : ''}
+      <p><strong>${shownPrice(row.price,row)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}${listedAt(row.price,row) ? `<br><small>${esc(listedAt(row.price,row))}. Converted prices are approximate; you pay in ${esc(row.currency || 'AUD')}.</small>` : ''}</p>
+      ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state,row.country,row.time_zone))} · Closes ${esc(zonedDate(row.closes_at,row.state,row.country,row.time_zone))}. Live bidding is pending launch.</p>` : ''}
       ${publicSpecs(row)}<p class="market-note">${esc(row.description)}</p>
       <h3>Inspection and Pickup</h3><p class="market-note">${esc(row.pickup)}</p>`) +
       (seller ? section('Seller Details',`<p><strong>${esc(seller.display_name)}</strong> · ${esc(seller.seller_type)}</p>${seller.mobile ? `<a href="tel:${esc(seller.mobile)}">Call ${esc(seller.mobile)}</a>` : ''}`) : '') +
@@ -1818,6 +1882,7 @@
     root.removeAttribute('aria-busy');
     try { const flash = sessionStorage.getItem('cj-flash'); if (flash) { sessionStorage.removeItem('cj-flash'); setStatus(flash); } } catch { /* storage unavailable */ }
     for (const node of root.querySelectorAll('[data-path]')) renderPhoto(node,node.dataset.path);
+    for (const form of root.querySelectorAll('form')) if (form.elements.country?.tagName === 'SELECT') bindLocale(form);
     for(const form of root.querySelectorAll('.record-editor-form')) {
       form.addEventListener('invalid',event=>{
         for(let item=event.target.closest('details');item;item=item.parentElement.closest('details')) item.open=true;
@@ -1841,6 +1906,7 @@
       if (form) {
         form.elements.seller_type.value = profile.seller_type;
         form.elements.state.value = profile.state || '';
+        if (profile.country && form.elements.country) form.elements.country.value = profile.country;
       }
     }
     if (user) syncContact();
@@ -1881,7 +1947,7 @@
       if (values.show_mobile && !mobile) throw new Error('Enter a mobile number before displaying it on your listings.');
       await unwrap(api.from('profiles').upsert({
         id:user.id,display_name:values.display_name.trim(),seller_type:values.seller_type,
-        mobile:mobile || null,show_mobile:Boolean(values.show_mobile),city:values.city.trim() || null,state:values.state || null,postcode:values.postcode.trim() || null
+        mobile:mobile || null,show_mobile:Boolean(values.show_mobile),city:values.city.trim() || null,state:values.state.trim() || null,country:values.country || 'AU',postcode:values.postcode.trim() || null
       }));
       profile = await unwrap(api.from('profiles').select('*').eq('id',user.id).single());
       if (page === 'submit') location.reload();
@@ -2035,7 +2101,7 @@
       picks.addEventListener('change',()=>{
         const coverage = form.elements.coverage;
         const chosen = [...picks.querySelectorAll('input:checked')].map(box=>box.value);
-        const value = chosen.includes('Australia-wide') ? 'Australia-wide' : chosen.join(', ');
+        const value = chosen.find(item=>item.endsWith('-wide')) || chosen.join(', ');
         if (!coverage.value || coverage.value===coverage.dataset.auto) { coverage.value = value; coverage.dataset.auto = value; coverage.dispatchEvent(new Event('input',{bubbles:true})); }
       });
     }

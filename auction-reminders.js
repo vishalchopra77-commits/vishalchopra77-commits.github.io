@@ -65,8 +65,8 @@ function openAuctionReminder(item) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     const number = mobile.value.replace(/[\s()-]/g, '');
-    if (!/^(?:04|\+614)\d{8}$/.test(number)) {
-      mobile.setCustomValidity('Enter an Australian mobile number, such as 04xx xxx xxx or +61 4xx xxx xxx.');
+    if (!/^(?:04\d{8}|\+[1-9]\d{7,14})$/.test(number)) {
+      mobile.setCustomValidity('Enter your mobile number with the country code, such as +61 4xx xxx xxx or +1 555 123 4567.');
       mobile.reportValidity();
       return;
     }

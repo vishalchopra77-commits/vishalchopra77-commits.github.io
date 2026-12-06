@@ -1,7 +1,7 @@
 const inventory = window.marketDemo.visible("listings");
 
 const money = new Intl.NumberFormat('en-AU', {style: 'currency', currency: 'AUD', maximumFractionDigits: 0});
-const priceText = item => money.format(item.price) + ' AUD';
+const priceText = item => window.cjWorld ? window.cjWorld.price(item.price,item.currency || 'AUD') : money.format(item.price) + ' AUD';
 const auctionPhotos = window.marketDemo.auctionPhotos;
 const auctionLotNumber = window.marketDemo.auctionLotNumber;
 const auctionPriceLabel = item => item.id <= 5 ? 'Example bid' : 'Opening bid';
@@ -193,7 +193,26 @@ if (filters) {
   const panel = document.querySelector('#filter-panel');
   const results = document.querySelector('#results');
   const zones={WA:'Australia/Perth',NT:'Australia/Darwin',SA:'Australia/Adelaide',QLD:'Australia/Brisbane',VIC:'Australia/Melbourne',TAS:'Australia/Hobart'};
-  const published=(window.publishedContainers || []).map(row=>({...row,live:true,size:row.size.replace(' ft',''),category:row.kind==='General purpose'?'':'Specialty',startsAt:row.starts_at,closesAt:row.closes_at,timeZone:zones[row.state]||'Australia/Sydney'}));
+  const published=(window.publishedContainers || []).map(row=>({...row,live:true,size:row.size.replace(' ft',''),category:row.kind==='General purpose'?'':'Specialty',startsAt:row.starts_at,closesAt:row.closes_at,timeZone:row.time_zone||zones[row.state]||(window.cjWorld ? window.cjWorld.zoneFor(row.country||'AU',row.state) : 'Australia/Sydney'),country:row.country||'AU',currency:row.currency||'AUD'}));
+  const world = window.cjWorld;
+  const stateField = filters.elements.state;
+  if (world && stateField && !filters.elements.country) {
+    const everything = [...published,...inventory];
+    const stateLabel = stateField.closest('label');
+    const countryLabel = document.createElement('label');
+    countryLabel.innerHTML = `Country<select name="country"><option value="">All countries</option>${[...new Set(everything.map(item=>item.country||'AU'))].sort().map(code=>`<option value="${code}">${world.countryName(code)}</option>`).join('')}</select>`;
+    stateLabel.before(countryLabel);
+    const fillRegions = () => {
+      const chosen = filters.elements.country.value;
+      const regions = [...new Set(everything.filter(item=>!chosen || (item.country||'AU')===chosen).map(item=>item.state))].sort();
+      const current = stateField.value;
+      stateField.innerHTML = '<option value="">All regions</option>'+regions.map(region=>`<option>${region}</option>`).join('');
+      stateField.value = regions.includes(current) ? current : '';
+      stateLabel.firstChild.textContent = 'State or region';
+    };
+    fillRegions();
+    filters.elements.country.addEventListener('change',fillRegions);
+  }
   const values = new URLSearchParams(location.search);
   const mobile = matchMedia('(max-width: 790px)');
   const matchPanel = () => { panel.open = !mobile.matches; };
@@ -207,7 +226,7 @@ if (filters) {
     const state = Object.fromEntries(new FormData(filters));
     const tags = Object.entries(state).filter(([, value]) => value.trim());
     const query = state.q.trim().toLowerCase();
-    const found = [...published,...inventory].filter(item => ['size', 'condition', 'category', 'state', 'mode'].every(key => !state[key] || item[key] === state[key]) &&
+    const found = [...published,...inventory].filter(item => ['size', 'condition', 'category', 'state', 'mode', 'country'].every(key => !state[key] || (key === 'country' ? (item.country || 'AU') : item[key]) === state[key]) &&
       (!query || `${item.title} ${item.city} ${item.state}`.toLowerCase().includes(query)));
     if (sort.value === 'size') found.sort((a, b) => Number(a.size) - Number(b.size));
     if (sort.value === 'recent') found.sort((a,b)=>(Date.parse(b.created_at)||Number(b.id))-(Date.parse(a.created_at)||Number(a.id)));
