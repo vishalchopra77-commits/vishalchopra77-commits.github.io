@@ -266,6 +266,12 @@
   const forgotPassword = mode === 'forgot' || resetRequested;
   const isStaff = () => ['superadmin', 'reviewer'].includes(role);
   const accountUrl = mode => location.pathname + '?' + new URLSearchParams({...Object.fromEntries(query), mode});
+  // A half-finished quote request is kept for a day so sign-in or sign-up never loses it.
+  const draftKey = 'cj-request-draft';
+  const taskUrl = () => { const params = new URLSearchParams(location.search); params.delete('mode'); params.delete('type'); const text = params.toString(); return location.pathname + (text ? '?' + text : ''); };
+  const readDraft = () => { try { const draft = JSON.parse(localStorage.getItem(draftKey) || 'null'); if (!draft || Date.now() - draft.saved > 864e5) { localStorage.removeItem(draftKey); return null; } return draft; } catch { return null; } };
+  const saveDraft = form => { try { const values = {}; for (const [key,value] of new FormData(form)) if (value !== '') values[key] = String(value).slice(0,3000); localStorage.setItem(draftKey,JSON.stringify({url:taskUrl(),saved:Date.now(),values})); } catch { /* storage unavailable */ } };
+  const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* storage unavailable */ } };
   const verificationUrl = new URL('/account/',location.origin).href;
   const recoveryUrl = new URL('/account/?mode=reset',location.origin).href;
 
@@ -333,7 +339,8 @@
       <a href="${esc(accountUrl('signin'))}"${!signup && !forgotPassword ? ' aria-current="page"' : ''}>Sign In</a>
       <a href="${esc(accountUrl('signup'))}"${signup ? ' aria-current="page"' : ''}>Sign Up</a>
     </nav>`;
-    return `<div class="market-auth-card">${section(title,`${tabs}
+    const kept = page === 'request' && readDraft() ? '<p class="market-note" role="status">Your request details are saved. Sign in or create a free account and we bring you straight back to it.</p>' : '';
+    return `<div class="market-auth-card">${section(title,`${tabs}${kept}
       <form id="market-login">${names}
         <label>Email address<input type="email" name="email" autocomplete="email" required></label>
         ${password}${signup ? '<p class="market-auth-hint">Use at least 8 characters.</p>' : ''}
@@ -355,7 +362,7 @@
   async function finishSignIn() {
     role = await unwrap(api.rpc('market_role'));
     if (isStaff()) location.replace('/admin/');
-    else location.replace(location.pathname + (listingId ? '?id=' + encodeURIComponent(listingId) : ''));
+    else location.replace(taskUrl());
   }
 
   function syncContact() {
@@ -569,7 +576,7 @@
         <div><dt>From</dt><dd>${esc(item.author_name || item.author_email)} (${esc(item.author_email)})</dd></div>
         <div><dt>Received</dt><dd>${esc(date(item.created_at))}</dd></div>
         <div><dt>Route</dt><dd>${esc(titleCase(item.recipient_kind))}</dd></div>
-        ${item.provider_id ? `<div><dt>Chosen provider</dt><dd>${esc(item.provider_id)}</dd></div>` : ''}
+        ${item.provider_id ? `<div><dt>Chosen provider</dt><dd>${esc((group ? window.marketDemo.all(group).find(record=>record.id===item.provider_id)?.name : '') || item.provider_id)}</dd></div>` : ''}
         <div><dt>Contact sharing</dt><dd>${item.share_contact ? 'Sender agreed to share contact details with the provider' : 'Not shared'}</dd></div></dl>
         ${quoteDetails(item.details)}
         <p class="market-note">${esc(item.body)}</p>
@@ -1266,7 +1273,7 @@
       await saveLocale(form.dataset.listingId,data);
       await saveListingSpecs(form.dataset.listingId,specs);
       await start();
-      setStatus(page==='account'?'Listing changes submitted for review.':'Listing changes saved.');
+      setStatus(page==='account'?'Changes sent for review. If your listing is live it stays as it is until we approve them. You will see the result under My Listings.':'Listing changes saved.');
     }
   }
 
@@ -2553,15 +2560,15 @@
     if (user && live === true || user && row.status === 'archived') {
       if (row.owner_id === user.id || isStaff()) { await loadListingStats([row.id]); ownerPanel = performancePanel(row,false); }
     }
-    return `<div class="market-actions"><a class="outline" href="/market/">Browse Marketplace</a></div>` + ownerPanel +
+    return `<div class="market-actions"><a class="outline" href="/sea-containers/">Browse Marketplace</a></div>` + ownerPanel +
       section(esc(row.title),`<p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}${row.demo ? ' · Demo' : ''}</p>${social}${saveButton}
       ${publicListingGallery(row)}
       <p><strong>${shownPrice(row.price,row)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}${listedAt(row.price,row) ? `<br><small>${esc(listedAt(row.price,row))}. Converted prices are approximate; you pay in ${esc(row.currency || 'AUD')}.</small>` : ''}</p>
-      ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state,row.country,row.time_zone))} · Closes ${esc(zonedDate(row.closes_at,row.state,row.country,row.time_zone))}. Live bidding is pending launch.</p>` : ''}
+      ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state,row.country,row.time_zone))} · Closes ${esc(zonedDate(row.closes_at,row.state,row.country,row.time_zone))}. These are the seller’s planned dates.</p><p class="market-note"><strong>How this auction works.</strong> Bidding is not open on Container Junction yet. Register your interest below. The seller replies in your account and decides who they sell to.</p>` : ''}
       ${publicSpecs(row)}<p class="market-note">${esc(row.description)}</p>
       <h3>Inspection and Pickup</h3><p class="market-note">${esc(row.pickup)}</p>`) +
       (seller ? section('Seller Details',`<p><strong>${esc(seller.display_name)}</strong> · ${esc(seller.seller_type)}</p>${seller.mobile ? `<a href="tel:${esc(seller.mobile)}">Call ${esc(seller.mobile)}</a>` : ''}`) : '') +
-      (enquire ? section('Contact Seller',user ? '<form id="market-enquiry"><label>Your message<textarea name="body" minlength="5" maxlength="3000" required rows="4"></textarea></label><button class="btn">Send Enquiry</button></form>' : signIn()) : '');
+      (enquire ? section(row.mode === 'Auction' ? 'Register your interest' : 'Contact Seller',user ? '<form id="market-enquiry"><label>Your message<textarea name="body" minlength="5" maxlength="3000" required rows="4"></textarea></label><button class="btn">Send Enquiry</button></form>' : signIn()) : '');
   }
 
   // Printable listing performance report for owners, agents and admins ("Save as PDF" uses the browser's print dialog).
@@ -2598,6 +2605,22 @@
     </article>`;
   }
 
+  // Confirmation after a request: what was sent, to whom, the reference, and where replies appear.
+  function showRequestSent(form,id,recipient,prefix,shared = false) {
+    const ref = 'CJ-' + prefix + '-' + String(id || '').replace(/-/g,'').slice(0,6).toUpperCase();
+    const panel = document.createElement('div');
+    panel.className = 'market-confirm-card';
+    panel.setAttribute('role','status');
+    panel.tabIndex = -1;
+    panel.innerHTML = `<h3>Request sent</h3>
+      <p>Your reference is <strong>${esc(ref)}</strong>. We sent it to ${esc(recipient)}.</p>
+      <ol class="market-confirm-steps"><li>${prefix === 'Q' ? 'The provider reads your request and replies, or asks a question, in your account.' : 'We read your message and reply in your account.'}</li><li>Replies appear under Enquiries. You can also reply there.</li></ol>
+      <p class="market-auth-hint">${shared ? 'You chose to share your phone and email with the provider who receives this request.' : 'Your phone and email stay private unless you choose to share them.'}</p>
+      <div class="market-actions"><a class="btn" href="/account/?view=enquiries">Go to Enquiries</a><a class="outline" href="${esc(location.pathname)}">Send another request</a></div>`;
+    form.replaceWith(panel);
+    panel.focus();
+  }
+
   async function requestPage() {
     const channel = channels.includes(query.get('channel')) ? query.get('channel') : channels[0];
     const group = quoteGroups[channel];
@@ -2616,7 +2639,7 @@
     const quoteFields = group ? `<div class="market-form-grid">${quoteSchemas[group].map(quoteField).join('')}</div>${placeList()}` : '';
     const intro = provider ? `<p>Request a quote from <strong>${esc(provider.name)}</strong>.</p>`
       : group ? '<p>You have not chosen a provider. Our team will review your request and pass it to a suitable provider.</p>' : '';
-    return signedInPanel() + section(group ? 'Request a Quote' : 'Contact Container Junction',`<form id="market-request">
+    return (user ? signedInPanel() : '') + section(group ? 'Request a Quote' : 'Contact Container Junction',`<form id="market-request">
       <label>Service<select name="channel">${options([channel,...channels.filter(item=>item!==channel)])}</select></label>
       ${provider ? `<input type="hidden" name="provider" value="${esc(provider.id)}" data-name="${esc(provider.name)}">` : ''}
       ${intro}${quoteFields}
@@ -2624,8 +2647,8 @@
       <label>${group ? 'Anything else the provider should know' : 'Tell us what you need'}<textarea name="body" minlength="5" maxlength="2800" rows="5" required></textarea></label>
       ${group ? `<label><input type="checkbox" name="share"> Share my phone number and email with ${provider ? esc(provider.name) : 'the provider who receives this request'}</label>
       <p class="market-note">Leave this unticked to keep your contact details private. Replies stay in your Container Junction account.</p>` : ''}
-      <p>Your request is saved in your Container Junction account. Follow replies under Enquiries.</p>
-      <button class="btn">Send Request</button></form>`);
+      <p>${user ? 'Your request is saved in your Container Junction account. Follow replies under Enquiries.' : 'Next you sign in or create a free account, then we bring you back here with these details kept.'}</p>
+      <button class="btn">${user ? 'Send Request' : 'Continue to send'}</button></form>`);
   }
 
   async function start() {
@@ -2640,7 +2663,7 @@
     if (impersonating) showImpersonationBanner(impersonating);
     if (page === 'account' && !resetRequested && await onboardNewMember()) return;
     const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage,report:reportPage};
-    root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && page === 'account' && linkProblem() ? expiredLinkCard() : !user && ['account','submit','admin','request','report'].includes(page) ? signIn() : await choices[page]();
+    root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && page === 'account' && linkProblem() ? expiredLinkCard() : !user && ['account','submit','admin','request','report'].includes(page) && !(page === 'request' && !['signin','signup','forgot'].includes(mode)) ? signIn() : await choices[page]();
     if (window.matchMedia('(max-width: 900px)').matches) root.querySelector('.workspace-menu')?.removeAttribute('open');
     root.removeAttribute('aria-busy');
     try { const flash = sessionStorage.getItem('cj-flash'); if (flash) { sessionStorage.removeItem('cj-flash'); setStatus(flash); } } catch { /* storage unavailable */ }
@@ -2672,6 +2695,18 @@
         if (profile.country && form.elements.country) form.elements.country.value = profile.country;
       }
     }
+    if (page === 'request') {
+      const draft = readDraft(), requestForm = root.querySelector('#market-request');
+      if (draft && requestForm && draft.url === taskUrl()) {
+        for (const [key,value] of Object.entries(draft.values)) {
+          const field = requestForm.elements[key];
+          if (!field || ['channel','provider'].includes(key)) continue;
+          if (field.type === 'checkbox') field.checked = true; else field.value = value;
+        }
+        if (user) requestForm.insertAdjacentHTML('afterbegin','<p class="market-note" role="status">We kept the details you entered. Check them, then press Send Request.</p>');
+      }
+    }
+    if (page === 'account' && user && readDraft()) root.insertAdjacentHTML('afterbegin',`<p class="market-note" role="status">You have an unsent request. <a href="${esc(readDraft().url)}">Finish it</a>.</p>`);
     if (user) syncContact();
     bind('#market-login','submit',async form=>{
       const email = form.elements.email.value.trim();
@@ -2761,26 +2796,27 @@
       setStatus('Your enquiry is in the seller’s Container Junction inbox.');
     });
     bind('#market-request','submit',async form=>{
+      if (!user) { saveDraft(form); location.assign(accountUrl('signin')); return; }
       const details = formData(form);
       const group = quoteGroups[details.channel];
       const reference = details.reference.trim();
       if (!group) {
         const body = (reference ? 'Reference: ' + reference + '\n\n' : '') + details.body.trim();
-        await unwrap(api.rpc('send_market_enquiry',{p_listing:null,p_channel:details.channel,p_body:body}));
-        form.reset();
-        setStatus('Your message is in the Container Junction inbox. We will reply in your account or by email.');
+        const sent = await unwrap(api.rpc('send_market_enquiry',{p_listing:null,p_channel:details.channel,p_body:body}));
+        clearDraft();
+        showRequestSent(form,sent,'the Container Junction team','M');
         return;
       }
       const extra = {};
       for (const field of quoteSchemas[group]) if (details[field.key]?.trim()) extra[field.key] = details[field.key].trim();
       if (reference) extra.notes = 'Reference: ' + reference;
-      await unwrap(api.rpc('send_directory_quote',{
+      const sentId = await unwrap(api.rpc('send_directory_quote',{
         p_group:group,p_provider_id:details.provider || null,p_body:details.body.trim(),
         p_details:Object.keys(extra).length ? extra : null,p_share_contact:form.elements.share?.checked === true
       }));
       const chosen = form.elements.provider?.dataset.name;
-      form.reset();
-      setStatus(`Your quote request has been saved and sent to ${chosen || 'the Container Junction team, who will pass it to a suitable provider'}. Replies appear under Enquiries in your account. Your phone and email stay private unless you chose to share them.`);
+      clearDraft();
+      showRequestSent(form,sentId,chosen || 'the Container Junction team, who will pass it to a suitable provider','Q',form.elements.share?.checked === true);
     });
     root.querySelector('#market-request [name="channel"]')?.addEventListener('change',event=>{
       location.assign('/market/request/?channel=' + encodeURIComponent(event.target.value));

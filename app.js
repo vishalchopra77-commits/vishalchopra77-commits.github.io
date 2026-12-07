@@ -48,7 +48,7 @@ function updateAuctionClocks(now = Date.now()) {
       const bidForm = context?.querySelector('#auction-bid-preview');
       if (bidForm) {
         for (const field of bidForm.querySelectorAll('input, button')) field.disabled = phase !== 'open';
-        bidForm.querySelector('button').textContent = closed ? 'Auction closed' : upcoming ? 'Bidding opens soon' : 'Preview Bid';
+        bidForm.querySelector('button').textContent = closed ? 'Auction closed' : upcoming ? 'Bidding not open yet' : 'Preview bid (not placed)';
       }
     }
     if (!closed) openAuctions = true;
@@ -295,6 +295,7 @@ if (filters) {
     const query = state.q.trim().toLowerCase();
     const found = [...published,...inventory].filter(item => ['size', 'condition', 'category', 'state', 'mode', 'country'].every(key => !state[key] || (key === 'country' ? (item.country || 'AU') : item[key]) === state[key]) &&
       (!state.availability || (state.availability === 'Arriving soon') === Boolean(incomingLabel(item))) &&
+      (!state.port?.trim() || String(item.specs?.port || '').toLowerCase().includes(state.port.trim().toLowerCase())) &&
       (!query || `${item.title} ${item.city} ${item.state}`.toLowerCase().includes(query)));
     if (sort.value === 'size') found.sort((a, b) => Number(a.size) - Number(b.size));
     if (sort.value === 'recent') found.sort((a,b)=>(Date.parse(b.created_at)||Number(b.id))-(Date.parse(a.created_at)||Number(a.id)));
