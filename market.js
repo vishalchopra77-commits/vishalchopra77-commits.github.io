@@ -2375,14 +2375,18 @@
         section(listing ? groups[group] : channelLabel + ' profiles',`<p class="admin-result-count">${matching.length} of ${records.length} profiles</p>` +
           adminRecords([listing?'Listing':'Provider','Location',listing?'Price':'Services','Status','Actions'],recordRows,'No records match these filters.'));
     } else if (view === 'audit') {
-      const [log,requests] = await Promise.all([api.rpc('admin_audit_log',{p_limit:100,p_offset:0}),api.rpc('admin_deletion_requests')]);
+      const [log,requests,switches] = await Promise.all([api.rpc('admin_audit_log',{p_limit:100,p_offset:0}),api.rpc('admin_deletion_requests'),api.rpc('admin_impersonation_log',{p_limit:100})]);
       const missing = '<p class="admin-notice">This screen needs the latest database update (migration 013).</p>';
       const actionLabels = {user_suspended:'User suspended',user_reactivated:'User reactivated',super_admin_granted:'Super admin granted',super_admin_removed:'Super admin removed',
-        deletion_requested:'Deletion requested',deletion_approved:'Deletion approved',deletion_declined:'Deletion declined'};
+        deletion_requested:'Deletion requested',deletion_approved:'Deletion approved',deletion_declined:'Deletion declined',impersonation_started:'Admin switched into an account',impersonation_ended:'Admin returned to admin'};
       content = section('Account deletion requests',requests.error ? missing : adminTable(['Requested','Account','Reason','Status','Action'],requests.data.map(item=>[
         esc(date(item.requested_at)),esc(item.display_name ? item.display_name+' · '+item.email : item.email),esc(item.reason || '—'),esc(titleCase(item.status)),
         item.status==='open' ? `<button type="button" class="text-btn" data-deletion="${item.id}" data-action="approved">Approve and suspend</button> <button type="button" class="text-btn" data-deletion="${item.id}" data-action="declined">Decline</button>` : esc(date(item.handled_at))
       ]),'No deletion requests.')) +
+        section(`Admin switches · ${switches.error ? 0 : (switches.data||[]).filter(item=>item.action==='impersonation_started').length}`,switches.error ? '<p class="admin-notice">This list needs the latest database update (migration 043).</p>' : '<p class="admin-sub">Every time an admin signed in as a user to help with a problem. The reason is required and recorded.</p>' + adminTable(['When','Admin','What happened','Account','Reason'],(switches.data||[]).map(item=>[
+          esc(date(item.created_at)),esc(item.admin_email || 'Unknown'),item.action==='impersonation_started' ? 'Switched into the account' : 'Returned to admin',
+          /^[0-9a-f-]{36}$/i.test(item.target_id||'') ? `<a href="${adminHref('members','&user='+encodeURIComponent(item.target_id))}">${esc(item.target)}</a>` : esc(item.target || '—'),esc(item.reason || '—')
+        ]),'No admin has switched into an account.')) +
         section('Audit log',log.error ? missing : adminTable(['When','Source','Action','By','Target','Note'],log.data.map(item=>[
           esc(date(item.created_at)),esc(titleCase(item.source)),esc(actionLabels[item.action] || titleCase(String(item.action).replaceAll('_',' '))),esc(item.actor || 'System'),esc(item.target || '—'),esc(auditNote(item.note))
         ]),'No activity recorded yet.'));
