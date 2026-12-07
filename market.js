@@ -478,6 +478,74 @@
       ${adminTable(['Name','Token','Created','Last used','Status','Action'],rows,'No AI connections yet.')}`);
   }
 
+  async function memberReviewsPanel() {
+    const kindNames = {listing:'Listing',carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
+    const kind = query.get('kind'), target = query.get('target');
+    const [mine,about,catalogue] = await Promise.all([api.rpc('my_reviews'),api.rpc('reviews_for_me'),catalogueRecords()]);
+    if (mine.error || about.error) return section('Reviews','<p class="admin-notice">Reviews are unavailable. Check the reviews migration and the database connection.</p>');
+    if (catalogue.data) window.marketDemo.apply(catalogue.data);
+    const listingIds = [...new Set([...(mine.data||[]),...(about.data||[])].filter(row=>row.target_kind==='listing').map(row=>row.target_id))];
+    const titles = new Map();
+    if (listingIds.length) {
+      const {data:found} = await api.from('market_listings').select('id,title').in('id',listingIds);
+      for (const row of found||[]) titles.set(String(row.id),row.title);
+    }
+    const nameFor = (k,id) => k==='listing' ? titles.get(String(id)) || 'A listing' : window.marketDemo.all(k).find(record=>String(record.id)===String(id))?.name || id;
+    const link = (k,id) => k==='listing' ? `<a href="${listingUrl(id)}">${esc(nameFor(k,id))}</a>` : esc(nameFor(k,id));
+    let writer = '';
+    if (kindNames[kind] && /^[A-Za-z0-9_-]{1,80}$/.test(target||'')) {
+      const already = (mine.data||[]).some(row=>row.target_kind===kind && row.target_id===target);
+      const shownName = kind==='listing' ? nameFor(kind,target) : (nameFor(kind,target)!==target ? nameFor(kind,target) : (query.get('name')||target).slice(0,100));
+      writer = already
+        ? section('Write a review',`<p>You have already reviewed <strong>${esc(shownName)}</strong>. Your review is listed below.</p>`)
+        : section('Write a review',`<form id="review-form" data-kind="${esc(kind)}" data-target="${esc(target)}">
+          <p>${esc(kindNames[kind])}: <strong>${esc(shownName)}</strong></p>
+          <fieldset class="review-rating"><legend>Your rating</legend>${[5,4,3,2,1].map(n=>`<label><input type="radio" name="rating" value="${n}" required> ${n} star${n===1?'':'s'}</label>`).join('')}</fieldset>
+          <label>Headline <small>Optional</small><input name="title" maxlength="100"></label>
+          <label>Your review <small>10 to 1500 characters, plain text. Describe your own experience; no personal details or contact information.</small><textarea name="body" rows="6" minlength="10" maxlength="1500" required></textarea></label>
+          <p class="market-note">Our team checks every review before it appears. Reviews written in exchange for payment or gifts, or by the owner or their associates, are not allowed.</p>
+          <div class="market-actions"><button class="btn">Submit review</button></div></form>`);
+    }
+    const statusText = {pending:'Waiting for approval',published:'Published',rejected:'Not published',removed:'Removed'};
+    const written = section('Reviews you wrote',(mine.data||[]).length ? (mine.data).map(row=>`<article class="review-card">
+        <header><div>${stars(row.rating)} <strong>${esc(row.title || 'No headline')}</strong></div><span class="admin-pill" data-listing-status="${row.status==='published'?'published':'pending'}">${esc(statusText[row.status]||row.status)}</span></header>
+        <p class="review-meta">${esc(kindNames[row.target_kind]||row.target_kind)} · ${link(row.target_kind,row.target_id)} · ${esc(date(row.created_at))}</p>
+        <p class="review-body">${esc(row.body)}</p>
+        ${row.reply?`<p class="review-reply"><strong>Reply:</strong> ${esc(row.reply)}</p>`:''}
+        ${row.moderation_note?`<p class="admin-notice">Message from our team: ${esc(row.moderation_note)}</p>`:''}</article>`).join('') : '<p class="admin-empty">You have not written any reviews yet. Open a listing or provider page and choose Write a review.</p>');
+    const received = section('Reviews about your listings and profiles',(about.data||[]).length ? (about.data).map(row=>`<article class="review-card" data-review-id="${esc(row.id)}">
+        <header><div>${stars(row.rating)} <strong>${esc(row.title || 'No headline')}</strong></div></header>
+        <p class="review-meta">${link(row.target_kind,row.target_id)} · by ${esc(row.reviewer)} · ${esc(date(row.created_at))}</p>
+        <p class="review-body">${esc(row.body)}</p>
+        ${row.reply ? `<p class="review-reply"><strong>Your reply:</strong> ${esc(row.reply)}</p>`
+          : `<form data-review-reply="${esc(row.id)}"><label>Public reply <small>One reply per review, up to 1000 characters. Be polite and factual; a reply cannot be edited later.</small><textarea name="reply" rows="3" maxlength="1000" required></textarea></label><div class="market-actions"><button class="outline">Post reply</button></div></form>`}
+        <p class="market-note">Think this review breaks the rules? Open it on the public page and use Report this review. We remove reviews only when they break the policy, not because they are negative.</p></article>`).join('') : '<p class="admin-empty">No reviews about your listings or profiles yet.</p>');
+    return writer + received + written;
+  }
+
+  function bindMemberReviews() {
+    const form = root.querySelector('#review-form');
+    form?.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const data = formData(form);
+      const button = form.querySelector('button'); button.disabled = true;
+      try {
+        await unwrap(api.rpc('submit_review',{p_kind:form.dataset.kind,p_target:form.dataset.target,p_rating:Number(data.rating),p_title:data.title||null,p_body:data.body}));
+        const next = new URLSearchParams(location.search); ['kind','target','name'].forEach(key=>next.delete(key));
+        history.replaceState(null,'','?'+next.toString());
+        await start(); setStatus('Thank you. Your review is waiting for approval and will appear once our team has checked it.');
+      } catch (error) { button.disabled = false; setStatus(error.message || 'Could not submit your review.',true); }
+    });
+    for (const replyForm of root.querySelectorAll('[data-review-reply]')) {
+      replyForm.addEventListener('submit',async event=>{
+        event.preventDefault();
+        const button = replyForm.querySelector('button'); button.disabled = true;
+        try { await unwrap(api.rpc('reply_to_review',{p_id:replyForm.dataset.reviewReply,p_reply:replyForm.elements.reply.value.trim()})); await start(); setStatus('Reply posted.'); }
+        catch (error) { button.disabled = false; setStatus(error.message || 'Could not post the reply.',true); }
+      });
+    }
+  }
+
   async function favouritesPanel() {
     const result = await api.rpc('my_favourites');
     if (result.error) return section('Saved listings','<p class="admin-notice">Saved listings need the latest database update (migration 032).</p>');
@@ -584,7 +652,7 @@
   };
 
   async function accountPage() {
-    const sections = {overview:'Overview',listings:'My Listings',enquiries:'Enquiries',directory:'My Directory Profiles',performance:'Performance',favourites:'Saved Listings',profile:'Seller Profile',settings:'Account Settings'};
+    const sections = {overview:'Overview',listings:'My Listings',enquiries:'Enquiries',directory:'My Directory Profiles',performance:'Performance',favourites:'Saved Listings',reviews:'Reviews',profile:'Seller Profile',settings:'Account Settings'};
     const view = Object.hasOwn(sections,query.get('view')) ? query.get('view') : 'overview';
     const href = key => '/account/?view='+key;
     let content;
@@ -597,6 +665,8 @@
       content = await portfolioPanel('/account/?view=performance',false);
     } else if (view === 'favourites') {
       content = await favouritesPanel();
+    } else if (view === 'reviews') {
+      content = await memberReviewsPanel();
     } else if (view === 'settings') {
       content = await settingsPanel();
     } else if (view === 'directory') {
@@ -1625,6 +1695,7 @@
     listings:'M3 6h18v13H3z M7 9v7m5-7v7m5-7v7',
     enquiries:'M4 5h16v11H8l-4 4z M8 9h8m-8 3h5',
     directory:'M3 5h7l2 2h9v12H3z',
+    favourites:'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
     reviews:'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z',
     members:'M15 19v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4 M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
     reports:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
@@ -2358,6 +2429,7 @@
       setStatus('Listing updated.');
     });
     bindAdminReviews();
+    bindMemberReviews();
     for (const action of ['show','hide']) bind(`[data-demo-visibility="${action}"]`,'click',async ()=>{
       if (action==='hide' && !confirm('Hide the managed listings and directory profiles from the website? You can restore them using Install Demo Data.')) return;
       await unwrap(api.rpc('set_marketplace_demo_enabled',{p_enabled:action==='show'}));
