@@ -138,42 +138,35 @@
     setCountry(code) { store.set('cj-country',code); store.del('cj-currency'); },
     setCurrency(code) { store.set('cj-currency',code); }};
 
-  // Visitor region switcher in the public header (not in the signed-in workspaces, which show native currencies).
-  function installSwitcher() {
-    const page = document.body?.dataset.marketPage;
-    if (['admin','account','submit'].includes(page)) return;
-    // On the homepage the switcher sits beside "View All Containers" instead of in the header.
-    const viewAll = document.querySelector('.stock-section .section-head > a.outline');
-    const nav = document.querySelector('.header .nav');
-    if ((!nav && !viewAll) || document.querySelector('.cj-region')) return;
+  // Visitor region switcher (not in the signed-in workspaces, which show native currencies).
+  // It sits beside "View All Containers" on the homepage, before "Sort by" on the containers page, and in the footer.
+  function makeSwitcher(extraClass) {
     const current = currency(), place = country();
     const box = document.createElement('details');
-    box.className = 'cj-region';
+    box.className = 'cj-region ' + extraClass;
     box.innerHTML = `<summary aria-label="Country and currency: ${esc(countryName(place))}, ${current}"><span aria-hidden="true">🌐</span> ${place} · ${current}</summary>
       <div class="cj-region-panel"><label>Country<select data-cj-country>${countryOptions(place)}</select></label>
       <label>Currency<select data-cj-currency>${currencyOptions(current)}</select></label>
       <p>Prices are converted for your convenience and are approximate. You pay in the currency the seller lists.</p>
       <p data-cj-rate-note>${ratesLive ? 'Rates: European Central Bank reference rates'+(ratesDate ? ', '+esc(ratesDate) : '')+'. Refreshed every few hours.' : 'Live rates are unavailable, so approximate built-in rates are being used.'}</p></div>`;
-    if (viewAll) {
-      const actions = document.createElement('div');
-      actions.className = 'section-head-actions';
-      viewAll.before(actions);
-      box.classList.add('cj-region-inline');
-      actions.append(box,viewAll);
-    } else {
-      const menu = nav.querySelector('.menu');
-      nav.insertBefore(box,menu || null);
-    }
-    const footer = document.querySelector('.footer-bottom');
-    if (footer && !footer.querySelector('[data-cj-footer-region]')) {
-      const link = document.createElement('button');
-      link.type = 'button'; link.className = 'cj-footer-region'; link.dataset.cjFooterRegion = '1';
-      link.textContent = `${countryName(place)} · ${current}: change`;
-      link.addEventListener('click',()=>{ box.open = true; box.scrollIntoView({block:'center',behavior:'smooth'}); box.querySelector('select')?.focus(); });
-      footer.append(link);
-    }
     box.querySelector('[data-cj-country]').addEventListener('change',event=>{ window.cjWorld.setCountry(event.target.value); location.reload(); });
     box.querySelector('[data-cj-currency]').addEventListener('change',event=>{ window.cjWorld.setCurrency(event.target.value); location.reload(); });
+    return box;
+  }
+  function installSwitcher() {
+    const page = document.body?.dataset.marketPage;
+    if (['admin','account','submit'].includes(page)) return;
+    const viewAll = document.querySelector('.stock-section .section-head > a.outline');
+    const sort = document.querySelector('.results .section-head > label.sort');
+    const spot = viewAll || sort;
+    if (spot && !spot.parentElement.classList.contains('section-head-actions')) {
+      const actions = document.createElement('div');
+      actions.className = 'section-head-actions';
+      spot.before(actions);
+      actions.append(makeSwitcher('cj-region-inline'),spot);
+    }
+    const footer = document.querySelector('.footer-bottom');
+    if (footer && !footer.querySelector('.cj-region')) footer.append(makeSwitcher('cj-region-footer'));
   }
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',installSwitcher); else installSwitcher();
 })();
