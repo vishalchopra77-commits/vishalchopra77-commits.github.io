@@ -168,9 +168,26 @@
     return data;
   }
 
+  function accountLine() {
+    const type = accountTypes[user?.user_metadata?.account_type];
+    return `<p class="market-account-line">Signed in as <strong>${esc(user?.email || '')}</strong> · Account type: <strong>${esc(type ? type.label : 'Not chosen yet')}</strong> · <a href="/submit-listing/?changetype=1">${type ? 'Change' : 'Choose'}</a></p>`;
+  }
+  function typeChooser() {
+    return section('What do you want to do on Container Junction?',`<p>Choose the option that fits you best. This sets up your member area, and you can change it later.</p>
+      <div class="market-type-grid">${Object.entries(accountTypes).map(([key,type])=>`<button type="button" class="market-type-card" data-choose-type="${key}"><strong>${esc(type.label)}</strong><span>${esc(type.steps[0])}</span></button>`).join('')}</div>`);
+  }
+  async function createMemberProfile(type) {
+    if (profile) return true;
+    const meta = user.user_metadata || {};
+    const name = (meta.name || user.email.split('@')[0]).slice(0,120).trim() || 'Member';
+    const {error} = await api.from('profiles').upsert({id:user.id,display_name:name,seller_type:type.seller_type,country:'AU'});
+    if (error) return false;
+    profile = await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle());
+    return true;
+  }
   function signedInPanel() {
     const adminLink = role === 'superadmin' || role === 'reviewer' ? '<a class="outline" href="/admin/">Admin</a>' : '';
-    return `<div class="market-actions"><a class="outline" href="/account/">My Account</a><a class="outline" href="/submit-listing/">Submit Listing</a>${adminLink}<button type="button" class="outline" data-sign-out>Sign Out</button></div>`;
+    return accountLine() + `<div class="market-actions"><a class="outline" href="/account/">My Account</a><a class="outline" href="/submit-listing/">Submit Listing</a>${adminLink}<button type="button" class="outline" data-sign-out>Sign Out</button></div>`;
   }
 
   const mode = query.get('mode');
@@ -211,9 +228,7 @@
     const meta = user?.user_metadata || {};
     const type = accountTypes[meta.account_type];
     if (!user || profile || !type) return false;
-    const name = (meta.name || user.email.split('@')[0]).slice(0,120).trim() || 'Member';
-    const {error} = await api.from('profiles').upsert({id:user.id,display_name:name,seller_type:type.seller_type,country:'AU'});
-    if (error) return false;
+    if (!(await createMemberProfile(type))) return false;
     root.innerHTML = `<div class="market-auth-card">${section('Your email is confirmed',`
       <p class="market-confirm-lead"><strong>${esc(type.welcome)}</strong> Your member area is ready.</p>
       <p class="market-auth-hint">Next steps for ${esc(type.label.toLowerCase())}:</p>
@@ -815,7 +830,9 @@
   }
 
   async function submitPage() {
-    if (!profile) return signedInPanel() + `<p class="listing-step-intro"><strong>Step 1 of 2.</strong> Tell buyers who you are. Save your seller details and the listing form opens next.</p>` + profilePanel();
+    const chosen = accountTypes[user.user_metadata?.account_type];
+    if (query.has('changetype') || (!profile && !chosen)) return signedInPanel() + typeChooser();
+    if (!profile && !(await createMemberProfile(chosen))) return signedInPanel() + `<p class="listing-step-intro"><strong>Step 1 of 2.</strong> Tell buyers who you are. Save your seller details and the listing form opens next.</p>` + profilePanel();
     let record = modes.includes(query.get('type')) ? {mode:query.get('type')} : {};
     if (listingId) {
       record = await unwrap(api.from('market_listings').select('*').eq('id',listingId).eq('owner_id',user.id).single());
@@ -2563,6 +2580,13 @@
         if (error) throw new Error(friendlyAuthError(error.message));
       }
       await finishSignIn();
+    });
+    for (const key of Object.keys(accountTypes)) bind(`[data-choose-type="${key}"]`,'click',async ()=>{
+      const {data,error} = await api.auth.updateUser({data:{account_type:key}});
+      if (error) throw new Error(friendlyAuthError(error.message));
+      user = data.user || user;
+      if (!(await createMemberProfile(accountTypes[key]))) throw new Error('Could not set up your member area. Please try again.');
+      location.assign(accountTypes[key].next);
     });
     bind('#market-resend-link','submit',async form=>{
       const email = form.elements.email.value.trim();

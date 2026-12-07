@@ -153,3 +153,8 @@ fieldset.report-status label.check { display: inline-flex; gap: 6px; align-items
 .portfolio-report .admin-filter-bar label, .portfolio-report .admin-filter-bar select, .portfolio-report .admin-filter-bar input:not([type=checkbox]) { min-width: 0; max-width: 100%; }
 .market-confirm-lead { font-size: 1.05rem; margin-block: 0 .75rem; overflow-wrap: anywhere; }
 .market-confirm-steps { margin: 0 0 1rem; padding-left: 1.25rem; display: grid; gap: .35rem; }
+.market-account-line { margin: 0 0 .75rem; font-size: .95rem; }
+.market-type-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; margin-top: .75rem; }
+.market-type-card { display: grid; gap: .25rem; text-align: left; padding: 1rem; background: #fff; border: 1px solid #c9d4dc; border-radius: 8px; cursor: pointer; font: inherit; color: inherit; }
+.market-type-card:hover, .market-type-card:focus-visible { border-color: #0c2c3b; box-shadow: 0 0 0 2px #f7b733; }
+.market-type-card span { font-size: .875rem; color: #4a5d6d; }
