@@ -402,3 +402,8 @@
 
 .card-save { padding: .55rem .9rem; }
 .card-save[aria-pressed="true"] { background: #fdf0d0; border-color: #e5a823; }
+
+.section-head-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: flex-end; }
+.cj-region.cj-region-inline { margin: 0; }
+.cj-region.cj-region-inline > summary { color: #1b2a36; border-color: #bcc7d1; background: #fff; }
+@media (max-width: 640px) { .section-head-actions { justify-content: flex-start; } .cj-region.cj-region-inline .cj-region-panel { left: 0; right: auto; } }

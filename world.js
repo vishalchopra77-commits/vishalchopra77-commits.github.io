@@ -142,8 +142,10 @@
   function installSwitcher() {
     const page = document.body?.dataset.marketPage;
     if (['admin','account','submit'].includes(page)) return;
+    // On the homepage the switcher sits beside "View All Containers" instead of in the header.
+    const viewAll = document.querySelector('.stock-section .section-head > a.outline');
     const nav = document.querySelector('.header .nav');
-    if (!nav || nav.querySelector('.cj-region')) return;
+    if ((!nav && !viewAll) || document.querySelector('.cj-region')) return;
     const current = currency(), place = country();
     const box = document.createElement('details');
     box.className = 'cj-region';
@@ -152,8 +154,16 @@
       <label>Currency<select data-cj-currency>${currencyOptions(current)}</select></label>
       <p>Prices are converted for your convenience and are approximate. You pay in the currency the seller lists.</p>
       <p data-cj-rate-note>${ratesLive ? 'Rates: European Central Bank reference rates'+(ratesDate ? ', '+esc(ratesDate) : '')+'. Refreshed every few hours.' : 'Live rates are unavailable, so approximate built-in rates are being used.'}</p></div>`;
-    const menu = nav.querySelector('.menu');
-    nav.insertBefore(box,menu || null);
+    if (viewAll) {
+      const actions = document.createElement('div');
+      actions.className = 'section-head-actions';
+      viewAll.before(actions);
+      box.classList.add('cj-region-inline');
+      actions.append(box,viewAll);
+    } else {
+      const menu = nav.querySelector('.menu');
+      nav.insertBefore(box,menu || null);
+    }
     const footer = document.querySelector('.footer-bottom');
     if (footer && !footer.querySelector('[data-cj-footer-region]')) {
       const link = document.createElement('button');
