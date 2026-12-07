@@ -151,9 +151,20 @@
   const api = window.supabase.createClient(config.supabaseUrl,config.publishableKey,{auth:{flowType:'pkce'}});
   let user, role, profile, draftId = listingId;
   let crmSync = null;
+  // Plain-English versions of the sign-up and sign-in errors people are most likely to meet.
+  function friendlyAuthError(message='') {
+    const text = message.toLowerCase();
+    if (text.includes('invalid login credentials')) return 'That email and password do not match. Check them and try again, or reset your password.';
+    if (text.includes('rate limit') || text.includes('only request this after') || text.includes('too many')) return 'Too many attempts. Please wait a few minutes and try again.';
+    if (text.includes('password should be') || text.includes('weak password')) return 'Choose a stronger password: at least 8 characters, ideally with letters and numbers.';
+    if (text.includes('unable to validate email') || text.includes('invalid email')) return 'Enter a valid email address.';
+    if (text.includes('already registered')) return 'An account with that email already exists. Sign in, or reset your password.';
+    if (text.includes('signups not allowed')) return 'New sign-ups are paused. Please try again later or contact us.';
+    return message;
+  }
   async function unwrap(operation) {
     const {data,error} = await operation;
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyAuthError(error.message));
     return data;
   }
 
@@ -173,17 +184,26 @@
 
   // Sign-up account types. The choice is saved with the account and used after email confirmation to set up the member area.
   const accountTypes = {
-    buyer:{label:'Buy containers',seller_type:'Private Seller',next:'/market/',welcome:'Welcome to Container Junction. Browse containers, save favourites and send enquiries from here.'},
-    seller:{label:'Sell or hire out containers',seller_type:'Private Seller',next:'/submit-listing/',welcome:'Welcome to Container Junction. Your member area is ready. Add your first listing.'},
-    broker:{label:'Customs broker',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=brokers',welcome:'Welcome to Container Junction. Your member area is ready. Create your customs broker profile.'},
-    carrier:{label:'Transport provider',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=carriers',welcome:'Welcome to Container Junction. Your member area is ready. Create your transport profile.'},
-    inspector:{label:'Container inspector',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=inspectors',welcome:'Welcome to Container Junction. Your member area is ready. Create your inspector profile.'}
+    buyer:{label:'Buy containers',seller_type:'Private Seller',next:'/market/',welcome:'Welcome to Container Junction.',steps:['Browse containers for sale and hire','Save favourites and compare them','Send enquiries to sellers and providers'],cta:'Browse containers'},
+    seller:{label:'Sell or hire out containers',seller_type:'Private Seller',next:'/submit-listing/',welcome:'Welcome to Container Junction.',steps:['Add your seller details','Create your first listing with photos and price','Our team reviews it before it goes live, usually within 1 business day'],cta:'Create my first listing'},
+    broker:{label:'Customs broker',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=brokers',welcome:'Welcome to Container Junction.',steps:['Create your customs broker profile','Add your licence details so we can verify you (private)','Receive quote requests in your member area'],cta:'Create my profile'},
+    carrier:{label:'Transport provider',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=carriers',welcome:'Welcome to Container Junction.',steps:['Create your transport profile','Add your licence and insurance details so we can verify you (private)','Receive quote requests in your member area'],cta:'Create my profile'},
+    inspector:{label:'Container inspector',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=inspectors',welcome:'Welcome to Container Junction.',steps:['Create your inspector profile','Add your accreditation details so we can verify you (private)','Receive inspection requests in your member area'],cta:'Create my profile'}
   };
+  function bindResend(email) {
+    const resend = root.querySelector('[data-resend]');
+    resend?.addEventListener('click',async ()=>{
+      resend.disabled = true;
+      const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl}});
+      setStatus(error ? friendlyAuthError(error.message) : 'We sent the email again.',Boolean(error));
+      setTimeout(()=>{ resend.disabled = false; },30000);
+    });
+  }
   function confirmationCard(email) {
     return `<div class="market-auth-card">${section('Check your email',`
       <p class="market-confirm-lead">We sent a confirmation link to <strong>${esc(email)}</strong>.</p>
       <ol class="market-confirm-steps"><li>Open the email from Container Junction.</li><li>Select the confirmation link in it.</li><li>You return here signed in, and we set up your member area for you.</li></ol>
-      <p class="market-auth-hint">Not there after a few minutes? Check your spam or junk folder.</p>
+      <p class="market-auth-hint">Not there after a few minutes? Check your spam or junk folder. Already have an account? <a href="${esc(accountUrl('signin'))}">Sign in</a> or <a href="${esc(accountUrl('forgot'))}">reset your password</a>.</p>
       <div class="market-actions"><button type="button" class="outline" data-resend>Resend the email</button><a class="outline" href="${esc(accountUrl('signup'))}">Use a different email</a></div>`)}</div>`;
   }
   // First visit after confirmation: create the profile and send the person to the right starting point.
@@ -194,9 +214,24 @@
     const name = (meta.name || user.email.split('@')[0]).slice(0,120).trim() || 'Member';
     const {error} = await api.from('profiles').upsert({id:user.id,display_name:name,seller_type:type.seller_type,country:'AU'});
     if (error) return false;
-    try { sessionStorage.setItem('cj-flash',type.welcome); } catch { /* storage unavailable */ }
-    location.replace(type.next);
+    root.innerHTML = `<div class="market-auth-card">${section('Your email is confirmed',`
+      <p class="market-confirm-lead"><strong>${esc(type.welcome)}</strong> Your member area is ready.</p>
+      <p class="market-auth-hint">Next steps for ${esc(type.label.toLowerCase())}:</p>
+      <ol class="market-confirm-steps">${type.steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol>
+      <div class="market-actions"><a class="btn" href="${esc(type.next)}">${esc(type.cta)}</a><a class="outline" href="/account/?view=overview">Go to my member area</a></div>`)}</div>`;
+    root.removeAttribute('aria-busy');
     return true;
+  }
+  // A confirmation or reset link that has expired or was already used comes back with an error in the address.
+  function linkProblem() {
+    const params = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/,''));
+    return params.get('error_code') || params.get('error') ? (params.get('error_code') || params.get('error')) : '';
+  }
+  function expiredLinkCard() {
+    return `<div class="market-auth-card">${section('That link has expired or was already used',`
+      <p>Confirmation links work once and expire after an hour. If you already confirmed, just sign in. Otherwise we can send a new link.</p>
+      <form id="market-resend-link"><label>Email address<input type="email" name="email" autocomplete="email" required></label><button class="btn">Send a new link</button></form>
+      <div class="market-actions"><a class="outline" href="${esc(accountUrl('signin'))}">Sign in</a><a class="outline" href="${esc(accountUrl('signup'))}">Start again</a></div>`)}</div>`;
   }
 
   function signIn() {
@@ -2461,7 +2496,7 @@
     profile = user ? await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle()) : null;
     if (page === 'account' && !resetRequested && await onboardNewMember()) return;
     const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage,report:reportPage};
-    root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && ['account','submit','admin','request','report'].includes(page) ? signIn() : await choices[page]();
+    root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && page === 'account' && linkProblem() ? expiredLinkCard() : !user && ['account','submit','admin','request','report'].includes(page) ? signIn() : await choices[page]();
     if (window.matchMedia('(max-width: 900px)').matches) root.querySelector('.workspace-menu')?.removeAttribute('open');
     root.removeAttribute('aria-busy');
     try { const flash = sessionStorage.getItem('cj-flash'); if (flash) { sessionStorage.removeItem('cj-flash'); setStatus(flash); } } catch { /* storage unavailable */ }
@@ -2514,20 +2549,27 @@
         }}));
         if (!result.session) {
           root.innerHTML = confirmationCard(email);
-          root.querySelector('h1,h2')?.focus?.();
-          const resend = root.querySelector('[data-resend]');
-          resend.addEventListener('click',async ()=>{
-            resend.disabled = true;
-            const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl}});
-            setStatus(error ? 'We could not resend the email just now. Please wait a minute and try again.' : 'We sent the email again.',Boolean(error));
-            setTimeout(()=>{ resend.disabled = false; },30000);
-          });
+          bindResend(email);
           return;
         }
       } else {
-        await unwrap(api.auth.signInWithPassword({email,password}));
+        const {error} = await api.auth.signInWithPassword({email,password});
+        if (error && /not confirmed/i.test(error.message)) {
+          root.innerHTML = confirmationCard(email);
+          bindResend(email);
+          setStatus('Your email address is not confirmed yet. Open the email we sent you, or resend it below.',true);
+          return;
+        }
+        if (error) throw new Error(friendlyAuthError(error.message));
       }
       await finishSignIn();
+    });
+    bind('#market-resend-link','submit',async form=>{
+      const email = form.elements.email.value.trim();
+      const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl}});
+      if (error) throw new Error(friendlyAuthError(error.message));
+      root.innerHTML = confirmationCard(email);
+      bindResend(email);
     });
     bind('#market-reset','submit',async form=>{
       await unwrap(api.auth.updateUser({password:form.elements.password.value}));
