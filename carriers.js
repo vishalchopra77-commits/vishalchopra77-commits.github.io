@@ -28,7 +28,7 @@ const carrierCard = carrier => `
   <div class="carrier-card-top">
     ${logo(carrier)}
     <div><div class="carrier-name-row"><h3><a href="${profileLink(carrier)}">${carrier.name}</a></h3>${featuredBadge(carrier)}</div>
-      <p>${carrier.town}, ${carrier.state} · ${carrier.companyType}${carrier.live?'':' · Sample provider'}</p>${carrier.live?'':`<a class="card-review-link" href="${profileLink(carrier)}#carrier-feedback">${ratingSummary()}</a>`}
+      <p>${carrier.town}, ${carrier.state} · ${carrier.companyType}</p>
     </div>
     <div class="carrier-card-actions">
       <a class="outline carrier-profile-link" href="${profileLink(carrier)}">View Profile</a>
@@ -42,7 +42,7 @@ const carrierCard = carrier => `
     <div><strong>Shipment types</strong><div class="carrier-pills">${pills(carrier.shipments)}</div></div>
     <div><strong>Freight</strong><div class="carrier-pills">${pills(carrier.freight)}</div></div>
     <div><strong>Container sizes</strong><div class="carrier-pills">${pills(carrier.sizes)}</div></div>
-    <div><strong>${carrier.live?'Fleet':'Sample fleet'}</strong><p>${carrier.fleet} vehicles</p></div>
+    <div><strong>Fleet</strong><p>${carrier.fleet} vehicles</p></div>
   </div>
   <div class="carrier-card-foot"><span>Insurance and port access: confirm for your job</span><a href="${profileLink(carrier)}#carrier-checks">Carrier checks</a></div>
 </article>`;
@@ -52,7 +52,7 @@ const brokerCard = broker => `
   <div class="carrier-card-top">
     ${logo(broker)}
     <div><div class="carrier-name-row"><h3><a href="${profileLink(broker)}">${broker.name}</a></h3>${featuredBadge(broker)}</div>
-    <p>${broker.town}, ${broker.state} · ${broker.companyType}${broker.live?'':' · Sample broker'}</p>${broker.live?'':`<a class="card-review-link" href="${profileLink(broker)}#carrier-feedback">${ratingSummary(brokerReviews)}</a>`}</div>
+    <p>${broker.town}, ${broker.state} · ${broker.companyType}</p></div>
     <div class="carrier-card-actions"><a class="outline carrier-profile-link" href="${profileLink(broker)}">View Profile</a><a class="btn" href="${quoteLink(broker)}">Get a Quote</a></div>
   </div>
   <div class="carrier-card-description"><p>${broker.coverage}</p></div>
@@ -87,7 +87,7 @@ if (carrierFilters) {
     const origin = (state.origin || '').trim().toLowerCase();
     const destination = (state.destination || '').trim().toLowerCase();
     const matches = records.filter(carrier =>
-      (!state['min-rating'] || !carrier.live && sampleRating >= Number(state['min-rating'])) &&
+      true &&
       (!query || `${carrier.name} ${carrier.town} ${carrier.state} ${carrier.coverage}`.toLowerCase().includes(query)) &&
       (!origin || carrier.origins.toLowerCase().includes(origin)) &&
       (!destination || carrier.destinations.toLowerCase().includes(destination)) &&
@@ -163,16 +163,16 @@ if (profile) {
     <section class="wrap profile-heading">
       <div class="profile-banner ${photoTheme} photo-${carrier.photo}" aria-hidden="true"></div>
       <div class="profile-identity">
-        ${logo(carrier)}<div><div class="carrier-name-row">${carrier.live?'':'<span class="profile-demo">Sample provider</span>'}${featuredBadge(carrier)}</div><h1>${carrier.name}</h1><p>${carrier.town}, ${carrier.state} · ${carrier.companyType}</p><p>${carrier.coverage}</p>${carrier.live?'':`<a class="profile-review-link" href="#carrier-feedback">${ratingSummary(reviews)}</a>`}</div><a class="btn profile-primary-quote" href="#direct-quote">Get a Quote</a>
+        ${logo(carrier)}<div><div class="carrier-name-row">${featuredBadge(carrier)}</div><h1>${carrier.name}</h1><p>${carrier.town}, ${carrier.state} · ${carrier.companyType}</p><p>${carrier.coverage}</p></div><a class="btn profile-primary-quote" href="#direct-quote">Get a Quote</a>
       </div>
     </section>
     <nav class="wrap profile-sections" aria-label="Profile sections">
-      <a href="#overview-heading">Overview</a>${photos.length?'<a href="#gallery-heading">Gallery</a>':''}<a href="#example-job">${brokerProfile ? 'Example Import' : 'Example Job'}</a><a href="#carrier-checks">${brokerProfile ? 'Broker Checks' : 'Carrier Checks'}</a>${carrier.live?'':'<a href="#carrier-feedback">Reviews</a>'}<a href="#direct-quote">Get a Quote</a>
+      <a href="#overview-heading">Overview</a>${photos.length?'<a href="#gallery-heading">Gallery</a>':''}<a href="#carrier-checks">${brokerProfile ? 'Broker Checks' : 'Carrier Checks'}</a><a href="#direct-quote">Get a Quote</a>
     </nav>
     <div class="wrap profile-layout">
       <div class="profile-content">
         <section aria-labelledby="overview-heading"><h2 id="overview-heading">Overview</h2><div class="profile-about"><h3>About ${carrier.name}</h3>${(carrier.about || carrierAbout[carrier.id]).map(paragraph => `<p>${paragraph}</p>`).join('')}</div>
-          <div class="profile-highlights"${carrier.live?' hidden':''}><h3>What customers highlighted in the sample reviews</h3><div class="carrier-pills">${reviewTopics.map(topic => `<a href="#carrier-feedback" data-review-topic="${topic}">${topic} · ${reviews.filter(review => review.topics.includes(topic)).length}</a>`).join('')}</div></div>
+          <div class="profile-highlights" hidden><h3>What customers highlighted in the sample reviews</h3><div class="carrier-pills">${reviewTopics.map(topic => `<a href="#carrier-feedback" data-review-topic="${topic}">${topic} · ${reviews.filter(review => review.topics.includes(topic)).length}</a>`).join('')}</div></div>
           <dl class="profile-specs">${brokerProfile ? `
             <div><dt>Office</dt><dd>${carrier.town}, ${carrier.state}</dd></div>
             <div><dt>Provider type</dt><dd>${carrier.companyType}</dd></div>
@@ -181,14 +181,14 @@ if (profile) {
             <div><dt>Service area</dt><dd>${carrier.coverage}</dd></div>
             <div><dt>Container sizes</dt><dd>${carrier.sizes.join(', ')}</dd></div>
             <div><dt>Transport services</dt><dd>${carrier.services.join(', ')}</dd></div>
-            <div><dt>Equipment</dt><dd>${carrier.equipment.join(', ')}</dd></div><div><dt>${carrier.live?'Fleet':'Sample fleet'}</dt><dd>${carrier.fleet} vehicles</dd></div><div><dt>Example route</dt><dd>${carrier.route}</dd></div><div><dt>Shipment types</dt><dd>${carrier.shipments.join(', ')}</dd></div><div><dt>Freight types</dt><dd>${carrier.freight.join(', ')}</dd></div>
+            <div><dt>Equipment</dt><dd>${carrier.equipment.join(', ')}</dd></div><div><dt>Fleet</dt><dd>${carrier.fleet} vehicles</dd></div><div><dt>Example route</dt><dd>${carrier.route}</dd></div><div><dt>Shipment types</dt><dd>${carrier.shipments.join(', ')}</dd></div><div><dt>Freight types</dt><dd>${carrier.freight.join(', ')}</dd></div>
           ` }</dl></section>
         <section aria-labelledby="gallery-heading"${photos.length?'':' hidden'}><h2 id="gallery-heading">${brokerProfile ? 'Brokerage gallery' : 'Fleet and job gallery'}</h2><p>${brokerProfile ? 'Port, documentation and depot photos.' : 'Fleet and transport photos.'}</p>
           <div class="profile-gallery"><div class="profile-gallery-stage"><div id="carrier-gallery-image" class="gallery-main ${photoTheme} " role="img" aria-label=""></div>
           <div class="gallery-controls"><button type="button" class="outline" data-gallery-step="-1">Previous</button><p id="gallery-caption" aria-live="polite"></p><button type="button" class="outline" data-gallery-step="1">Next</button></div></div>
           <div class="gallery-thumbs" aria-label="Choose a gallery photo">${photos.map((description, index) => `<button type="button" class="${photoTheme} " data-gallery-photo="${index}" aria-label="${description.label || 'Photo '+(index+1)}" aria-pressed="${index === 0}"></button>`).join('')}</div></div>
         </section>
-        <section aria-labelledby="example-job"><h2 id="example-job">${brokerProfile ? 'Example import shipment' : 'Example transport job'}</h2><div class="profile-example"><h3>${carrier.route}</h3><p>${carrier.example}</p></div></section>
+        <section aria-labelledby="example-job" hidden><h2 id="example-job">${brokerProfile ? 'Example import shipment' : 'Example transport job'}</h2><div class="profile-example"><h3>${carrier.route}</h3><p>${carrier.example}</p></div></section>
         <section aria-labelledby="quote-details"><h2 id="quote-details">What to include in your request</h2><p>${carrier.notes}</p></section>
         <section aria-labelledby="carrier-checks"><h2 id="carrier-checks">${brokerProfile ? 'Broker checks' : 'Carrier checks'}</h2>
           <dl class="profile-specs">${brokerProfile ? `
@@ -196,7 +196,7 @@ if (profile) {
             <div><dt>Quote inclusions</dt><dd>Ask for clearance, freight, local handling and any inspection coordination to be itemised.</dd></div>
             <div><dt>Import documentation</dt><dd>Confirm which shipment documents the broker needs before arrival.</dd></div>
             <div><dt>Local delivery</dt><dd>Confirm whether port-to-door delivery is included if you need it.</dd></div>` : `<div><dt>Business details</dt><dd>Business registration has not been verified.</dd></div><div><dt>Insurance</dt><dd>Confirm coverage with the carrier before booking.</dd></div><div><dt>Port and depot access</dt><dd>Confirm any terminal or depot access requirements for your job.</dd></div><div><dt>Loading and placement</dt><dd>Confirm site access and equipment before accepting a quote.</dd></div>` }</dl></section>
-        <section aria-labelledby="carrier-feedback"${carrier.live?' hidden':''}><h2 id="carrier-feedback">Reviews</h2>
+        <section aria-labelledby="carrier-feedback" hidden><h2 id="carrier-feedback">Reviews</h2>
           <p>These example reviews illustrate how customer feedback will appear on a live profile.</p>
           <div class="review-score"><div><strong>${profileRating}<small> / 5</small></strong>${stars(Math.round(Number(profileRating)), profileRating)}<p>${reviews.length} sample reviews</p></div>
             <div class="review-bars">${[5, 4, 3, 2, 1].map(rating => {
@@ -386,7 +386,7 @@ if (quoteCarrier) {
   const requestedId = new URLSearchParams(location.search).get('carrier');
   const requestedCarrier = carriers.find(carrier => carrier.id === requestedId);
   if (requestedCarrier) {
-    quoteCarrier.textContent = `Selected carrier: ${requestedCarrier.name} (sample provider)`;
+    quoteCarrier.textContent = `Selected carrier: ${requestedCarrier.name}`;
     quoteCarrier.hidden = false;
     document.querySelector('.request-hero h1').textContent = 'Get a Transport Quote';
     document.title = 'Get a Transport Quote | Container Junction';

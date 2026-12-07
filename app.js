@@ -161,7 +161,7 @@ const card = item => {
         <div class="auction-photo-dots" aria-label="Choose a photo">${auctionPhotos[item.id].map(([, label], index) => `<button type="button" data-gallery-index="${index}" aria-label="${label}" aria-pressed="${index === 0}"></button>`).join('')}</div>
       </div>
       <div class="auction-card-schedule"><p class="auction-card-start"><strong>Starts</strong> <time datetime="${item.startsAt}">${auctionTime(item, item.startsAt, true)}</time></p>${auctionClock(item)}</div>` : `<div class="photo p${item.image}"><span class="tag ${type}">${item.mode}</span></div>`}
-    <div class="card-body"><h3>${item.title}</h3><p class="card-meta">${item.city}, ${item.state} · ${item.condition} · <span class="sample-label">Sample listing</span></p>
+    <div class="card-body"><h3>${item.title}</h3><p class="card-meta">${item.city}, ${item.state} · ${item.condition}</p>
     ${item.mode === 'Auction' ? `<p class="auction-card-lot">Lot ${auctionLotNumber(item.id)}</p>` : ''}
     <p class="pricing">${priceText(item)} <small>${label}</small></p>
     ${item.mode === 'Auction'
@@ -203,13 +203,13 @@ document.querySelector('#navigation').addEventListener('click', event => {
 const dialog = document.querySelector('#details');
 const dialogContent = document.querySelector('#dialog-content');
 const serviceContent = {
-  sell: '<h2>List a container</h2><p>Choose a fixed price, timed auction or hire listing. You can publish it yourself or ask the admin team to help.</p><p>Have photos, size, condition, location and price ready. Publishing will be available when the marketplace launches.</p><a class="btn" href="/sea-containers/">See Sample Listings</a>',
+  sell: '<h2>List a container</h2><p>Choose a fixed price, timed auction or hire listing. You can publish it yourself or ask the admin team to help.</p><p>Have photos, size, condition, location and price ready. Publishing will be available when the marketplace launches.</p><a class="btn" href="/sea-containers/">See Listings</a>',
 };
 document.addEventListener('click', event => {
   const trigger = event.target.closest('[data-item], [data-service]');
   if (!trigger) return;
   const item = inventory.find(record => record.id === Number(trigger.dataset.item));
-  dialogContent.innerHTML = item ? `<h2>${item.title}</h2><p>${item.city}, ${item.state} · ${item.condition} · ${item.size} ft</p><p><strong>${priceText(item)}</strong> ${item.mode === 'Auction' ? 'example bid' : item.mode === 'Hire' ? 'per week · 4-week minimum' : 'fixed price'}</p><p>Pickup from the listed depot. Delivery would be confirmed with the supplier.</p><p>This illustrative listing is for preview only.</p>` : serviceContent[trigger.dataset.service];
+  dialogContent.innerHTML = item ? `<h2>${item.title}</h2><p>${item.city}, ${item.state} · ${item.condition} · ${item.size} ft</p><p><strong>${priceText(item)}</strong> ${item.mode === 'Auction' ? 'opening bid' : item.mode === 'Hire' ? 'per week · 4-week minimum' : 'fixed price'}</p><p>Pickup from the listed depot. Delivery would be confirmed with the supplier.</p>` : serviceContent[trigger.dataset.service];
   dialog.showModal();
 });
 const featured = document.querySelector('#featured');

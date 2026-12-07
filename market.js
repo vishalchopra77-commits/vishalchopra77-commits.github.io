@@ -295,6 +295,62 @@
   }
 
   // Super admin inbox: Contact Us messages, signed-in contact enquiries and directory requests waiting for triage.
+  const stars = n => `<span class="review-stars" role="img" aria-label="${Number(n)} out of 5 stars">${'★'.repeat(Number(n))}${'☆'.repeat(5-Number(n))}</span>`;
+  async function adminReviewsPanel() {
+    const tabs = [['pending','Pending'],['reported','Reported'],['published','Published'],['rejected','Rejected or removed']];
+    const tab = tabs.some(([key])=>key===query.get('tab')) ? query.get('tab') : 'pending';
+    const kind = ['listing','carriers','inspectors','brokers'].includes(query.get('kind')) ? query.get('kind') : '';
+    const rating = [1,2,3,4,5].includes(Number(query.get('rating'))) ? Number(query.get('rating')) : null;
+    const q = (query.get('q') || '').slice(0,80);
+    const {data,error} = await api.rpc('admin_list_reviews',{p_status:tab,p_kind:kind||null,p_rating:rating,p_q:q||null});
+    if (error || !data) return '<p class="admin-notice">Reviews are unavailable. Check the reviews migration (202612060036) and the database connection.</p>';
+    const kindNames = {listing:'Listing',carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
+    const counts = data.counts || {};
+    const nav = `<nav class="admin-period" aria-label="Review queues">${tabs.map(([key,label])=>`<a href="${adminHref('reviews','&tab='+key)}"${key===tab?' aria-current="page"':''}>${label}<span class="admin-count-link">${counts[key]||0}</span></a>`).join('')}</nav>`;
+    const filters = `<form class="admin-filters review-filters" method="get" action="/admin/"><input type="hidden" name="view" value="reviews"><input type="hidden" name="tab" value="${tab}">
+      <label>Reviewing<select name="kind"><option value="">Everything</option>${Object.entries(kindNames).map(([key,label])=>`<option value="${key}"${key===kind?' selected':''}>${label}</option>`).join('')}</select></label>
+      <label>Rating<select name="rating"><option value="">Any</option>${[5,4,3,2,1].map(n=>`<option value="${n}"${n===rating?' selected':''}>${n} star${n===1?'':'s'}</option>`).join('')}</select></label>
+      <label>Search<input type="search" name="q" value="${esc(q)}" maxlength="80" placeholder="Words or reviewer email"></label>
+      <button class="outline" type="submit">Apply</button></form>`;
+    const reasonNames = {spam:'Spam',offensive:'Offensive',fake:'Fake or conflict of interest',personal_info:'Personal information',other:'Other'};
+    const card = row => {
+      const target = row.target_kind==='listing' ? (row.listing_title ? `<a href="${listingUrl(row.target_id)}">${esc(row.listing_title)} ↗</a>` : 'Listing no longer available') : esc(row.profile_label || row.target_id);
+      const reports = (row.reports||[]).map(item=>`<li><strong>${esc(reasonNames[item.reason]||item.reason)}</strong>${item.note?': '+esc(item.note):''}</li>`).join('');
+      const live = row.status==='published';
+      return `<article class="review-card" data-review-id="${esc(row.id)}">
+        <header><div>${stars(row.rating)} <strong>${esc(row.title || 'No title')}</strong></div><span class="admin-pill">${esc(titleCase(row.status))}</span></header>
+        <p class="review-meta">${esc(kindNames[row.target_kind]||row.target_kind)} · ${target} · by ${esc(row.reviewer||'')}${row.reviewer_email && row.reviewer_email!==row.reviewer ? ' ('+esc(row.reviewer_email)+')' : ''} · ${esc(date(row.created_at))}${row.verified?' · <span class="admin-pill">Contacted the seller</span>':''}</p>
+        <p class="review-body">${esc(row.body)}</p>
+        ${row.reply?`<p class="review-reply"><strong>Reply:</strong> ${esc(row.reply)}</p>`:''}
+        ${row.open_reports?`<div class="review-reports"><strong>${row.open_reports} open report${row.open_reports===1?'':'s'}</strong><ul>${reports}</ul></div>`:''}
+        ${row.moderation_note?`<p class="review-meta">Moderator note: ${esc(row.moderation_note)}</p>`:''}
+        <label class="review-note">Note <small>Required to reject or remove: say which policy it breaks. The reviewer sees it.</small><input type="text" maxlength="500" data-review-note></label>
+        <div class="market-actions">
+          ${row.status!=='published'?'<button type="button" class="btn" data-review-act="publish">Approve</button>':''}
+          ${row.status==='pending'?'<button type="button" class="outline" data-review-act="reject">Reject</button>':''}
+          ${live?'<button type="button" class="outline" data-review-act="remove">Remove</button>':''}
+          ${row.open_reports?'<button type="button" class="outline" data-review-act="dismiss_reports">Dismiss reports</button>':''}
+        </div></article>`;
+    };
+    return nav + filters + `<p class="admin-result-count">${data.rows.length} review${data.rows.length===1?'':'s'}</p>` +
+      `<div class="review-list">${data.rows.map(card).join('') || '<p class="admin-empty">No reviews in this queue.</p>'}</div>` +
+      '<p class="admin-notice">Policy: reviews must reflect a genuine experience, be plain text, and not contain personal details, abuse or spam. Disagreement alone is not a reason to remove a review.</p>';
+  }
+
+  function bindAdminReviews() {
+    for (const button of root.querySelectorAll('[data-review-act]')) {
+      button.addEventListener('click',async ()=>{
+        const card = button.closest('[data-review-id]');
+        const action = button.dataset.reviewAct;
+        const note = card.querySelector('[data-review-note]').value.trim();
+        if (['reject','remove'].includes(action) && !note) { setStatus('Add a note saying which policy the review breaks.',true); card.querySelector('[data-review-note]').focus(); return; }
+        button.disabled = true;
+        try { await unwrap(api.rpc('admin_moderate_review',{p_id:card.dataset.reviewId,p_action:action,p_note:note||null})); await start(); setStatus('Review updated.'); }
+        catch (error) { button.disabled = false; setStatus(error.message || 'Could not update the review.',true); }
+      });
+    }
+  }
+
   async function adminInboxPanel() {
     const filters = [['','All'],['new','New'],['read','Read'],['replied','Replied'],['closed','Closed']];
     const statusFilter = filters.some(([value])=>value && value===query.get('status')) ? query.get('status') : null;
@@ -554,7 +610,7 @@
         content = selected ? catalogueEditor(selected[1],selected[0],true) : section('Profile unavailable','<p>This profile is not assigned to your account.</p>');
       } else {
         content = section('Directory profiles',adminTable(['Provider','Type','Location','Status','Actions'],profiles.map(([group,record])=>[
-          `<span class="admin-record-name">${adminPhoto(record,group)}${esc(record.name)}</span>`,esc(directoryChannels.find(([,,key])=>key===group)?.[0] || group),esc(record.town+', '+record.state),
+          `<span class="admin-record-name">${adminPhoto(record,group)}${record.hidden ? esc(record.name) : `<a href="${profilePublicUrl(group,record)}">${esc(record.name)}</a>`}</span>`,esc(directoryChannels.find(([,,key])=>key===group)?.[0] || group),esc(record.town+', '+record.state),
           `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Awaiting review':'Published'}</span>${!record.hidden && record.pendingReview ? ' <span class="admin-pill" data-listing-status="pending">Changes awaiting review</span>' : ''}`,
           `<a href="${recordEditHref('/account/','directory',record.id,group)}">Edit profile</a>${record.hidden?'':` · <a href="${profilePublicUrl(group,record)}">View public page</a>`}`
         ]),'You have no directory profiles yet. Choose Add Directory Profile to create one.')+'<p class="market-note">A new profile stays hidden until our team approves it, usually within 1 business day. Once it is published, it stays live while we review your changes.</p>');
@@ -579,10 +635,10 @@
       await loadListingStats(rows.map(row=>row.id));
       if (!editing) await loadPendingListings();
       const sampleTable = adminTable(['Listing','Type','Status','Location','Action'],sampleOwned.map(record=>[
-        `<strong>${esc(record.title)}</strong>`,esc(record.mode),`<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'} · Sample</span>`,esc(record.city+', '+record.state),
+        record.hidden ? `<strong>${esc(record.title)}</strong>` : `<strong><a href="${demoListingUrl(record)}">${esc(record.title)}</a></strong>`,esc(record.mode),`<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'}</span>`,esc(record.city+', '+record.state),
         record.hidden ? '—' : `<a href="${demoListingUrl(record)}">View listing ↗</a>`]),'');
       const table = records => adminTable(['Listing','Type','Status','Created','Performance','Action'],records.map(row=>[
-        `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}${stockPill(row)}`,
+        row.status==='published' ? `<strong><a href="${listingUrl(row.id)}">${esc(row.title)}</a></strong>` : `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}${stockPill(row)}`,
         esc(date(row.created_at)),['published','archived'].includes(row.status) ? `${esc(statsLine(row.id)) || '—'}<br>${reportLink(row.id)}` : '—',(['draft','changes_requested'].includes(row.status)
           ? `<a href="/submit-listing/?id=${row.id}">Edit listing</a>` + (row.status==='changes_requested' ? ` <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>` : '')
           : row.status==='published' ? `<a href="${listingUrl(row.id)}">View listing ↗</a> <a href="${recordEditHref('/account/','listings',row.id)}">Edit page</a> <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
@@ -595,7 +651,7 @@
       } else if (view === 'listings') {
         const entries = [['','All statuses'],['draft','Draft'],['pending','Awaiting review'],['changes_requested','Changes requested'],['published','Published'],['archived','Archived']];
         content = `<nav class="admin-period" aria-label="Filter listings by status">${entries.map(([value,label])=>`<a href="${href(view)}${value?'&status='+value:''}"${value===statusFilter?' aria-current="page"':''}>${label}</a>`).join('')}</nav>` +
-          section('Listing records',table(rows)) + (sampleOwned.length ? section(`Sample listings linked to your account · ${sampleOwned.length}`,'<p class="admin-sub">These sample listings on the website belong to your account. Our team edits them.</p>'+sampleTable) : '');
+          section('Listing records',table(rows)) + (sampleOwned.length ? section(`Website listings linked to your account · ${sampleOwned.length}`,'<p class="admin-sub">These listings on the website belong to your account. Our team edits them.</p>'+sampleTable) : '');
       } else {
         const counted = await api.rpc('my_enquiry_counts');
         const counts = counted.error ? null : counted.data;
@@ -979,7 +1035,7 @@
   }
 
   const adminSections = {
-    overview: 'Overview', listings: 'Listings', enquiries: 'Enquiries', directory: 'Directory',
+    overview: 'Overview', listings: 'Listings', enquiries: 'Enquiries', directory: 'Directory', reviews: 'Reviews',
     members: 'Users', reports: 'Reports', team: 'Team Access', audit: 'Audit Log', settings: 'Settings'
   };
   const directoryNames = {carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
@@ -1126,7 +1182,7 @@
     };
     const own = window.marketDemo.specsOf(content);
     const mode = modeSpecs[record.mode];
-    return `<p class="admin-sub">Listing type: <strong>${esc(record.mode)}</strong>. The type of a sample listing is fixed because its page and schedule depend on it. Create a real listing to use a different type.</p>
+    return `<p class="admin-sub">Listing type: <strong>${esc(record.mode)}</strong>. The type of this listing is fixed because its page and schedule depend on it. Create a real listing to use a different type.</p>
       <div class="market-fields">
         ${select('size','Container size',['10 ft','20 ft','40 ft'],record.size+' ft')}
         ${select('condition','Condition',['New','Used'],record.condition)}
@@ -1187,12 +1243,7 @@
           <label>Starts (${esc(record.timeZone || 'Australia/Perth')})<input type="datetime-local" name="startsAt" data-content-field${Object.hasOwn(stored,'startsAt')?'':' data-inherited'} value="${esc(local(record.startsAt))}"></label>
           <label>Closes (${esc(record.timeZone || 'Australia/Perth')})<input type="datetime-local" name="closesAt" data-content-field${Object.hasOwn(stored,'closesAt')?'':' data-inherited'} value="${esc(local(record.closesAt))}"></label>
           <label>Reserve status<select name="reserveStatus" data-content-field${Object.hasOwn(stored,'reserveStatus')?'':' data-inherited'}>${[...new Set(['Reserve not met','Reserve met','No reserve',info.reserve.status])].map(value=>`<option${value===info.reserve.status?' selected':''}>${esc(value)}</option>`).join('')}</select></label>
-          <label>Published reserve (AUD)<input type="number" min="1" step="1" name="reserveAmount" data-content-field${Object.hasOwn(stored,'reserveAmount')?'':' data-inherited'} value="${info.reserve.disclosedAmount ?? ''}"></label></div>`+
-          `<div class="market-fields">
-          <label>Views shown<input type="number" min="0" max="100000" step="1" name="views" data-content-field${Object.hasOwn(stored,'views')?'':' data-inherited'} value="${info.activity.views}"></label>
-          <label>Watchers shown<input type="number" min="0" max="100000" step="1" name="watchers" data-content-field${Object.hasOwn(stored,'watchers')?'':' data-inherited'} value="${info.activity.watchers}"></label></div>`) +
-          editorAccordion('Bid history',`<div class="market-fields"><label>Example bids shown<select name="bidCount" data-content-field${Object.hasOwn(stored,'bidCount')?'':' data-inherited'}>${[0,1,2,3,4,5,6].map(count=>`<option value="${count}"${count===info.steps.length?' selected':''}>${count===0?'No bids yet':count+(count===1?' bid':' bids')}</option>`).join('')}</select></label></div>`+
-          adminTable(['Example bid','Amount'],info.steps.map((offset,index)=>[String(index+1),money.format(record.price-offset)]),'No example bids.'));
+          <label>Published reserve (AUD)<input type="number" min="1" step="1" name="reserveAmount" data-content-field${Object.hasOwn(stored,'reserveAmount')?'':' data-inherited'} value="${info.reserve.disclosedAmount ?? ''}"></label></div>`);
       }
       return editorAccordion('Listing specifications',sampleSpecsEditor(record,info,auction)) + editorAccordion('Listing photos',samplePhotosEditor(record,auction,stored)) + extra;
     }
@@ -1376,7 +1427,7 @@
     const hints = {description:'What you do, who you help and where. For example: "Container transport from Fremantle Port across Perth metro with sidelifters and tilt trays."',example:'For example: 20 ft container from Fremantle Port to a depot in Welshpool.',notes:'For example: container size and weight, site access, preferred dates.'};
     const creating = !record.id && group!=='listings';
     return groups.map(([heading,fields])=>editorAccordion(heading,fields.map(([key,label])=>
-      `<label>${label}<textarea name="${key}"${group!=='listings'?` placeholder="${esc(hints[key] || '')}"`:''}${creating&&key==='description'?' required minlength="20"':''} data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} rows="${key==='description'?7:4}" maxlength="3000"${group==='listings'?' placeholder="Leave blank to use the current sample text"':''}>${esc(stored[key] ?? fallback[key] ?? '')}</textarea></label>`
+      `<label>${label}<textarea name="${key}"${group!=='listings'?` placeholder="${esc(hints[key] || '')}"`:''}${creating&&key==='description'?' required minlength="20"':''} data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} rows="${key==='description'?7:4}" maxlength="3000"${group==='listings'?' placeholder="Leave blank to use the current text"':''}>${esc(stored[key] ?? fallback[key] ?? '')}</textarea></label>`
     ).join(''))).join('');
   }
 
@@ -1574,6 +1625,7 @@
     listings:'M3 6h18v13H3z M7 9v7m5-7v7m5-7v7',
     enquiries:'M4 5h16v11H8l-4 4z M8 9h8m-8 3h5',
     directory:'M3 5h7l2 2h9v12H3z',
+    reviews:'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z',
     members:'M15 19v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4 M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
     reports:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
     performance:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
@@ -1722,7 +1774,7 @@
         archived: rows.filter(row=>row.status==='archived')
       };
       const tabDefs = [['review','Awaiting review',groups.review.length],['published','Published',groups.published.length],
-        ...(superadmin ? [['drafts','Drafts and changes',groups.drafts.length],['archived','Archived',groups.archived.length],['samples','Sample listings',samples.length]] : [])];
+        ...(superadmin ? [['drafts','Drafts and changes',groups.drafts.length],['archived','Archived',groups.archived.length],['samples','Website listings',samples.length]] : [])];
       const requested = query.get('queue') === 'review' ? 'review' : query.get('tab');
       const tab = tabDefs.some(([key])=>key===requested) ? requested : groups.review.length ? 'review' : groups.published.length || !samples.length ? 'published' : 'samples';
       const filterParams = () => (typeFilter?'&type='+encodeURIComponent(typeFilter):'')+(sizeFilter?'&size='+encodeURIComponent(sizeFilter):'')+(conditionFilter?'&condition='+encodeURIComponent(conditionFilter):'')+
@@ -1753,7 +1805,7 @@
       const sampleRow = row => [
         `<span class="admin-record-name">${adminPhoto(row,'listings')}<span><strong>${row.hidden ? esc(row.title) : `<a href="${demoListingUrl(row)}">${esc(row.title)}</a>`}</strong><small class="admin-sub">${esc(specs(row))}</small></span></span>`,
         (sampleOwner.get(String(row.id))?.owner_id ? `<a href="${adminHref('members','&user='+sampleOwner.get(String(row.id)).owner_id)}">${esc(sampleOwner.get(String(row.id)).owner_name || row.sellerName)}</a>` : esc(row.sellerName || 'No seller account')),esc(row.mode),esc(row.city+', '+row.state),priceLabel(row),
-        `<span class="admin-pill">${row.hidden ? 'Hidden' : 'Published'} · Sample</span>`,'—',
+        `<span class="admin-pill">${row.hidden ? 'Hidden' : 'Published'}</span>`,'—',
         `<a href="${recordEditHref('/admin/','demo',row.id,'listings')}">Edit listing</a>`
       ];
       const reviewCards = list => `<div class="admin-review-grid">${list.map(row=>`<article class="admin-review-card">
@@ -1779,15 +1831,17 @@
         ${select('type','Type',modes,typeFilter)}${select('size','Size',['10 ft','20 ft','40 ft'],sizeFilter)}${select('condition','Condition',['New','Used'],conditionFilter)}
         <button class="btn">Filter</button>${filterParams() ? `<a href="${adminHref('listings','&tab='+tab+'&layout='+adminLayout)}">Clear</a>` : ''}</form>`;
       const tabNav = `<nav class="admin-period admin-tabs" aria-label="Listing queues">${tabDefs.map(([key,label,count])=>`<a href="${tabHref(key)}"${key===tab?' aria-current="page"':''}>${label} <span class="admin-count">${count}</span></a>`).join('')}</nav>`;
-      const emptyText = {review:'Nothing is waiting for review.',published:'No published listings match.',drafts:'No drafts or requested changes.',archived:'No archived listings.',samples:'No sample listings.'}[tab];
-      const tableTitle = {review:'Awaiting review',published:'Published listings',drafts:'Drafts and requested changes',archived:'Archived listings',samples:'Sample listings (not real sellers)'}[tab];
+      const emptyText = {review:'Nothing is waiting for review.',published:'No published listings match.',drafts:'No drafts or requested changes.',archived:'No archived listings.',samples:'No website listings.'}[tab];
+      const tableTitle = {review:'Awaiting review',published:'Published listings',drafts:'Drafts and requested changes',archived:'Archived listings',samples:'Website listings'}[tab];
       content = searchForm + tabNav + (tab==='review'
         ? section(tableTitle,(reviewCards(pageRows) || `<p class="admin-empty">${emptyText}</p>`)+pager)
         : layoutSwitch() + section(tableTitle,`<p class="admin-result-count">${chosen.length} listing${chosen.length===1?'':'s'}</p>`+adminRecords(columns,pageRows.map(tab==='samples'?sampleRow:toRow),emptyText)+pager)) +
-        (demoResult?.error ? '<p class="admin-notice">Sample listings could not be loaded.</p>' : '') +
+        (demoResult?.error ? '<p class="admin-notice">Website listings could not be loaded.</p>' : '') +
         (rows.length>=200 ? '<p class="admin-notice">Showing the latest 200 listings. Use the filters to narrow the list.</p>' : '');
     } else if (view === 'enquiries') {
       content = superadmin ? await adminInboxPanel() : await enquiriesPanel();
+    } else if (view === 'reviews') {
+      content = await adminReviewsPanel();
     } else if (view === 'directory' || view === 'reports') {
       const {data:report} = await api.rpc('market_admin_report',{p_days:adminDays});
       const period = `<nav class="admin-period" aria-label="Report date range">${[7,30,90].map(days=>`<a href="${adminHref(view,'&days='+days)}"${days===adminDays?' aria-current="page"':''}>Last ${days} days</a>`).join('')}</nav>`;
@@ -1826,24 +1880,25 @@
         content = `<p><a href="${adminHref('members')}">← Back to users</a></p>` + section(esc(title),
           `<div class="admin-stat-strip admin-facts">${field('Email',account.email)}${field('Role',account.role)}${field('Account',account.suspended?'Suspended':'Active')}${field('Email verified',account.verified?'Yes':'No')}${field('Joined',date(account.created_at))}${field('Last signed in',account.last_sign_in_at?date(account.last_sign_in_at):'Never')}</div>
           <div class="admin-stat-strip admin-facts">${field('Seller type',profile?.seller_type)}${field('Location',[profile?.city,profile?.state,profile?.postcode].filter(Boolean).join(', '))}${field('Mobile',profile?.mobile)}${field('Enquiries sent',counts?.sent)}${field('Enquiries received',counts?.received)}</div>
-          ${account.placeholder ? '<p class="admin-notice">Placeholder account for sample website content. It cannot sign in.</p>' : ''}`) +
+          ${account.placeholder ? '<p class="admin-notice">Account created by Container Junction for a provider or seller. It cannot sign in.</p>' : ''}`) +
           section(`Listings · ${userListings.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userListings.map(item=>[
-            esc(item.title),esc(item.mode),esc(item.city+', '+item.state),esc(nativeMoney(item.price,item)),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(String(item.status).replaceAll('_',' '))}</span>`,
+            item.status==='published' ? `<a href="${listingUrl(item.id)}">${esc(item.title)}</a>` : esc(item.title),esc(item.mode),esc(item.city+', '+item.state),esc(nativeMoney(item.price,item)),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(String(item.status).replaceAll('_',' '))}</span>`,
             `<a href="${recordEditHref('/admin/','listings',item.id)}">Edit</a> · <button type="button" class="text-btn danger" data-delete-listing="${esc(item.id)}" data-title="${esc(item.title)}">Delete</button>`]),'This user has no listings.')) +
-          (userSamples.length ? section(`Sample listings · ${userSamples.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userSamples.map(item=>{
+          (userSamples.length ? section(`Website listings · ${userSamples.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userSamples.map(item=>{
             const record = window.marketDemo.all('listings').find(entry=>String(entry.id)===item.record_id);
-            return record ? [esc(record.title),esc(record.mode),esc(record.city+', '+record.state),esc(money.format(record.price)),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'} · Sample</span>`,
+            return record ? [item.hidden ? esc(record.title) : `<a href="${demoListingUrl(record)}">${esc(record.title)}</a>`,esc(record.mode),esc(record.city+', '+record.state),esc(money.format(record.price)),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'}</span>`,
               `<a href="${recordEditHref('/admin/','demo',record.id,'listings')}">Edit</a>`] : [esc('Listing '+item.record_id),'','','','',''];
           }),'')) : '') +
-          section(`Directory profiles · ${userDirectory.length}`,adminTable(['Profile','Type','Status','Actions'],userDirectory.map(item=>[
-            esc(nameOf(item)),esc(directoryNames[item.group_name] || item.group_name),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'}</span>`,
-            `<a href="${recordEditHref('/admin/','demo',item.record_id,item.group_name)}">Edit profile</a>`]),'No directory profiles are linked to this user.')) +
-          (locked ? '' : section(account.suspended?'Account suspended':'Suspend this user',
-            `<p class="admin-sub">${account.suspended ? 'This account cannot sign in, and its published listings and directory profiles are offline. Reactivating restores exactly what was taken offline.' : 'Blocks sign-in and takes their published listings and directory profiles offline. Nothing is deleted, and reactivating restores it all.'}</p>
-            <button type="button" class="outline" data-suspend="${esc(account.id)}" data-suspended="${account.suspended?'false':'true'}">${account.suspended?'Reactivate account':'Suspend account'}</button>`)) +
-          section('Delete this user',locked ? `<p class="admin-sub">${account.id===user.id ? 'You cannot delete your own account.' : 'Remove this account\'s admin or reviewer access before deleting it.'}</p>` :
-            `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} real listing${userListings.length===1?'':'s'} (sample listings are unlinked, not deleted), plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>
-            <button type="button" class="outline danger" data-delete-user="${esc(account.id)}" data-name="${esc(title)}" data-listings="${userListings.length}">Delete user and listings</button>`);
+          section(`Directory profiles · ${userDirectory.length}`,adminTable(['Profile','Type','Status','Actions'],userDirectory.map(item=>{
+            const rec = window.marketDemo.all(item.group_name).find(record=>String(record.id)===item.record_id);
+            return [rec && !item.hidden ? `<a href="${profilePublicUrl(item.group_name,rec)}">${esc(nameOf(item))}</a>` : esc(nameOf(item)),esc(directoryNames[item.group_name] || item.group_name),`<span class="admin-pill" data-listing-status="${item.hidden?'pending':'published'}">${item.hidden?'Hidden':'Published'}</span>`,
+            `<a href="${recordEditHref('/admin/','demo',item.record_id,item.group_name)}">Edit profile</a>`];}),'No directory profiles are linked to this user.')) +
+          section('Actions',`<div class="admin-actions-grid">
+            ${locked ? '' : `<div><h3>${account.suspended?'Account suspended':'Suspend'}</h3><p class="admin-sub">${account.suspended ? 'This account cannot sign in, and its published listings and directory profiles are offline. Reactivating restores exactly what was taken offline.' : 'Blocks sign-in and takes their published listings and directory profiles offline. Nothing is deleted, and reactivating restores it all.'}</p></div>`}
+            <div><h3>Delete</h3>${locked ? `<p class="admin-sub">${account.id===user.id ? 'You cannot delete your own account.' : 'Remove this account\'s admin or reviewer access before deleting it.'}</p>` :
+              `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} real listing${userListings.length===1?'':'s'} (website-managed listings are unlinked, not deleted), plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>`}</div></div>
+            ${locked ? '' : `<div class="market-actions"><button type="button" class="outline" data-suspend="${esc(account.id)}" data-suspended="${account.suspended?'false':'true'}">${account.suspended?'Reactivate account':'Suspend account'}</button>
+            <button type="button" class="outline danger" data-delete-user="${esc(account.id)}" data-name="${esc(title)}" data-listings="${userListings.length}">Delete user and listings</button></div>`}`);
       }
     } else if (view === 'members') {
       const search = (query.get('q') || '').trim().slice(0,120);
@@ -1879,7 +1934,7 @@
       for (const [, ,group] of directoryChannels) {
         for (const record of window.marketDemo.all(group)) {
           const owner = ownerOf.get(group+':'+record.id);
-          identityRows.push([record.name,directoryNames[group],record.town+', '+record.state,
+          identityRows.push([record.hidden ? esc(record.name) : `<a href="${profilePublicUrl(group,record)}">${esc(record.name)}</a>`,directoryNames[group],record.town+', '+record.state,
             `<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'}</span>`,
             `<form class="admin-inline-form" data-directory-owner="${esc(record.id)}" data-group="${group}"><input name="email" type="email" aria-label="Verified account email for ${esc(record.name)}" placeholder="No account linked" autocomplete="off" value="${esc(owner?.owner_email || '')}"><button class="outline">Save</button></form>`,
             `<a href="${recordEditHref('/admin/','demo',record.id,group)}">Edit profile</a> · <a href="${profilePublicUrl(group,record)}">View</a>`]);
@@ -1887,7 +1942,7 @@
       }
       const authors = new Set([...window.marketDemo.sampleReviews,...window.marketDemo.brokerReviews,...window.marketDemo.inspectorReviews].map(review=>review.author || review.initial));
       for (const name of authors) identityRows.push([name,'Reviewer','','','—','—']);
-      const samples = identityRows.filter(([name,type])=>`${name} ${type}`.toLowerCase().includes(search.toLowerCase()));
+      const samples = identityRows.filter(([name,type])=>`${String(name).replace(/<[^>]*>/g,'')} ${type}`.toLowerCase().includes(search.toLowerCase()));
       const memberPage = index => adminHref(view,'&tab=accounts&q='+encodeURIComponent(search)+'&p='+index);
       const userTab = query.get('tab') === 'samples' ? 'samples' : 'accounts';
       const initials = member => esc(String(member.display_name || member.email || '?').trim().slice(0,1).toUpperCase());
@@ -1989,8 +2044,8 @@
         <div class="market-actions"><button class="btn" value="grant">Make super admin</button><button class="outline" value="revoke">Remove super admin</button></div></form>`) +
       section('Listing reviewer access',`<form id="market-reviewer"><label>Verified team member email<input type="email" name="email" autocomplete="off" value="${email}" required></label><div class="market-actions"><button class="btn" value="grant">Grant Listing Reviewer</button><button class="outline" value="revoke">Revoke Listing Reviewer</button></div></form>`);
     } else {
-      content = section('Demo data',`<p>Install restores sample container listings and directory profiles to the website. Remove withdraws them from the website and keeps them available to reinstall.</p>
-        <div class="market-actions"><button class="btn" type="button" data-demo-visibility="show">Install Demo Data</button><button class="outline" type="button" data-demo-visibility="hide">Remove Demo Data</button></div>`) +
+      content = section('Website catalogue',`<p>Show puts the container listings and directory profiles that Container Junction manages on the website. Hide withdraws them from the website and keeps them available to show again.</p>
+        <div class="market-actions"><button class="btn" type="button" data-demo-visibility="show">Show on Website</button><button class="outline" type="button" data-demo-visibility="hide">Hide from Website</button></div>`) +
         section('Website pages',adminTable(['Page','Preview'],[['Homepage','/'],['Container catalogue','/sea-containers/'],['Contact','/contact/'],['Terms and conditions','/terms/'],['Privacy policy','/privacy/']].map(([label,url])=>[label,`<a href="${url}">Open page ↗</a>`]),'') + '<p class="admin-notice">Page content is deployed from the site source.</p>');
       content += await flagsPanel() + await aiConnectionPanel();
     }
@@ -2302,8 +2357,9 @@
       await start();
       setStatus('Listing updated.');
     });
+    bindAdminReviews();
     for (const action of ['show','hide']) bind(`[data-demo-visibility="${action}"]`,'click',async ()=>{
-      if (action==='hide' && !confirm('Remove the sample listings and directory profiles from the website? You can restore them using Install Demo Data.')) return;
+      if (action==='hide' && !confirm('Hide the managed listings and directory profiles from the website? You can restore them using Install Demo Data.')) return;
       await unwrap(api.rpc('set_marketplace_demo_enabled',{p_enabled:action==='show'}));
       await start();
       setStatus(action==='hide'?'Demo listings and profiles removed from the website.':'Demo listings and profiles installed.');

@@ -14,9 +14,9 @@ if (!sample) {
   sampleRoot.innerHTML = `
     <p><a href="${browseUrl}">← Back to ${hire ? 'Hire' : 'Buy Now'} listings</a></p>
     <div class="sample-listing-grid">
-      <div class="sample-listing-photo photo p${sample.image}" role="img" aria-label="Illustrative photo of ${sample.title}"></div>
+      <div class="sample-listing-photo photo p${sample.image}" role="img" aria-label="Photo of ${sample.title}"></div>
       <article class="sample-listing-panel">
-        <p class="sample-label">Sample listing · ${sample.mode}</p>
+        <p class="sample-label">${sample.mode}</p>
         <h1>${sample.title}</h1>
         <p>${sample.city}, ${sample.state}</p>
         <p class="pricing">${priceText(sample)} <small>${hire ? 'per week' : 'fixed price'}</small></p>

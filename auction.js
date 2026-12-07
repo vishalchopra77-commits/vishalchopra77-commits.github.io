@@ -23,21 +23,21 @@ if (!auctionItem) {
   listing.innerHTML = `
   <div class="wrap auction-wrap" id="auction-top">
     <nav class="auction-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="${auctionList}">Auctions</a><span aria-hidden="true">/</span><span>Lot ${auctionLotNumber(auctionItem.id)}</span></nav>
-    <header class="auction-header"><div><div class="auction-labels"><span class="tag auction">Auction</span><span class="tag">Sample listing</span><a class="tag auction-seller-link" href="#auction-seller">${lot.seller.type}</a></div><h1>${auctionItem.title}</h1><p>${auctionItem.city}, ${auctionItem.state} · ${auctionItem.condition} · Lot ${auctionLotNumber(auctionItem.id)}</p></div><a class="outline" href="${auctionList}">Browse Auctions</a></header>
+    <header class="auction-header"><div><div class="auction-labels"><span class="tag auction">Auction</span><a class="tag auction-seller-link" href="#auction-seller">${lot.seller.type}</a></div><h1>${auctionItem.title}</h1><p>${auctionItem.city}, ${auctionItem.state} · ${auctionItem.condition} · Lot ${auctionLotNumber(auctionItem.id)}</p></div><a class="outline" href="${auctionList}">Browse Auctions</a></header>
     <div class="auction-grid">
       <section aria-label="Container photos" class="auction-gallery">
         <div id="auction-photo" class="auction-image" role="img"></div>
-        <div class="auction-activity" aria-label="Sample listing activity"><span><strong>${lot.activity.views}</strong> sample views</span><span><strong>${lot.activity.watchers}</strong> sample watchers</span></div>
+        
         <div class="auction-gallery-footer"><p id="auction-caption" aria-live="polite"></p><div class="auction-gallery-nav"><button type="button" class="outline" data-auction-step="-1" aria-label="Previous photo">Previous</button><button type="button" class="outline" data-auction-step="1" aria-label="Next photo">Next</button></div></div>
         <div class="auction-thumbs">${photos.map(([style, label], index) => `<button type="button" class="${style}" data-auction-photo="${index}" aria-label="${label}" aria-pressed="false"></button>`).join('')}</div>
       </section>
       <aside class="auction-bid" aria-labelledby="bid-heading">
-        <h2 id="bid-heading">${lot.steps.length ? 'Current example bid' : 'Opening bid'}</h2><p class="auction-price">${priceText(auctionItem)}</p>${auctionClock(auctionItem)}
+        <h2 id="bid-heading">Opening bid</h2><p class="auction-price">${priceText(auctionItem)}</p>${auctionClock(auctionItem)}
         <div class="auction-reserve"><strong>${lot.reserve.status}</strong><p>${lot.reserve.disclosedAmount ? `Published reserve: ${priceText({price: lot.reserve.disclosedAmount})}` : 'The seller has set no minimum sale price.'}</p></div>
         <dl><div><dt>Seller</dt><dd><a class="auction-seller-link" href="#auction-seller">${auctionItem.sellerName}</a></dd></div><div><dt>Starts</dt><dd><time datetime="${auctionItem.startsAt}">${startingTime}</time></dd></div><div><dt>Closes</dt><dd>${closingTime}</dd></div><div><dt>Bid increment</dt><dd>${priceText({price:lot.increment})}</dd></div><div><dt>Pickup</dt><dd>${auctionItem.city}, ${auctionItem.state}</dd></div></dl>
         <form id="auction-bid-preview"><label>Your bid (AUD)<input name="amount" type="number" min="${minimumBid}" step="${lot.increment}" required inputmode="numeric" placeholder="${minimumBid}"></label><p>Minimum next bid: ${priceText({price:minimumBid})}</p><p>Check the seller’s payment, GST and loading terms before bidding. Request a transport quote separately.</p><button class="btn" type="submit">Preview Bid</button><p id="auction-bid-note" role="status" hidden></p></form>
         <div class="auction-buyer-actions"><button type="button" class="outline" id="auction-watch" aria-pressed="false">Watch Lot</button><button type="button" class="outline auction-reminder-button" data-reminder-lot="${auctionItem.id}">Remind Me</button></div><p id="auction-watch-status" role="status" hidden></p>
-        <p class="auction-disclosure">Illustrative lot. This page does not accept live bids or payments.</p>
+        <p class="auction-disclosure">Online bidding opens when the auction starts. This page does not accept bids or payments yet.</p>
       </aside>
     </div>
     <div class="auction-detail-layout">
@@ -46,12 +46,12 @@ if (!auctionItem) {
       <section id="auction-details" aria-labelledby="auction-details-heading">${sectionTitle('auction-details', 'Container Details')}<p>${lot.description}</p><dl class="auction-specs"><div><dt>Size</dt><dd>${auctionItem.size} ft</dd></div><div><dt>Type</dt><dd>${lot.type}</dd></div><div><dt>Condition</dt><dd>${auctionItem.condition}</dd></div><div><dt>Colour</dt><dd>${lot.finish}</dd></div><div><dt>Location</dt><dd>${auctionItem.city}, ${auctionItem.state}</dd></div>${window.marketDemo.specRows(lot.specs)}</dl>${window.marketDemo.specChips(lot.specs,'Auction terms')}<h3>Condition notes</h3><p>${lot.condition}</p></section>
       <section id="auction-seller" aria-labelledby="auction-seller-heading">${sectionTitle('auction-seller', 'Seller Details')}
         <div class="auction-seller-panel">
-          <span class="tag">${lot.seller.type}</span><h3>${auctionItem.sellerName}</h3><p>${lot.seller.location} · Sample seller</p><p>${lot.seller.about}</p>
+          <span class="tag">${lot.seller.type}</span><h3>${auctionItem.sellerName}</h3><p>${lot.seller.location}</p><p>${lot.seller.about}</p>
           <h4>What the seller handles</h4><p>The seller is responsible for their listing, photos and condition description, authority to sell, auction terms, payment instructions, and handover. Contact the seller about inspection access, pickup and any issue with the container.</p>
           <p>Container Junction provides the listing platform. The seller and buyer deal directly, and applicable consumer rights still apply.</p>
         </div></section>
       <section id="auction-collection" aria-labelledby="auction-collection-heading">${sectionTitle('auction-collection', 'Inspection & Pickup')}<p>${lot.pickup}</p><p>For delivery, ask a carrier about transport, unloading and site placement. <a href="/directory/container-transport/">Browse container transport providers</a>.</p><a class="btn" href="/market/request/?channel=Container%20Transport&lot=${encodeURIComponent(selectedLot)}">Get Transport Quotes</a> <a class="outline" href="/market/request/?channel=Container%20Inspection&lot=${encodeURIComponent(selectedLot)}">Request an Inspection</a></section>
-      <section id="auction-history" aria-labelledby="auction-history-heading">${sectionTitle('auction-history', 'Bid History')}${lot.steps.length ? `<p>Illustrative bids for this sample auction.</p><table><thead><tr><th scope="col">Bid</th><th scope="col">Bid amount</th></tr></thead><tbody>${[...lot.steps].reverse().map((offset, index) => `<tr><td>${["1st", "2nd", "3rd"][index] || (index + 1) + "th"} Bid</td><td>${priceText({price: auctionItem.price - offset})}</td></tr>`).join('')}</tbody></table>` : '<p>No bids yet.</p>'}</section>
+      <section id="auction-history" aria-labelledby="auction-history-heading">${sectionTitle('auction-history', 'Bid History')}<p>No bids yet. Online bidding opens when the auction starts.</p></section>
     </div>
     <aside class="auction-directory" aria-labelledby="auction-directory-heading">
       <h2 id="auction-directory-heading">Container Junction Directory</h2>

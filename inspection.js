@@ -19,7 +19,7 @@
     const url = profileLink(provider);
     return `<article class="carrier-card${provider.featured ? ' is-featured' : ''}">
       <div class="carrier-card-top">${logo(provider)}<div><div class="carrier-name-row"><h3><a href="${url}">${provider.name}</a></h3>${badge(provider)}</div>
-      <p>${provider.town}, ${provider.state}${provider.live?'':' · Sample provider'}</p>${provider.live?'':`<a class="card-review-link" href="${url}#reviews">${rating}</a>`}</div>
+      <p>${provider.town}, ${provider.state}</p></div>
       <div class="carrier-card-actions"><a class="outline carrier-profile-link" href="${url}">View Profile</a><a class="btn" href="${url}#direct-quote">Get a Quote</a></div></div>
       <div class="carrier-card-description"><p><strong>Coverage</strong> ${provider.coverage}</p></div>
       <div class="carrier-card-specs"><div><strong>Inspection services</strong>${pills(provider.services)}</div><div><strong>Container types</strong>${pills(provider.equipment)}</div><div><strong>Attendance</strong>${pills(provider.attendance)}</div></div>
@@ -52,7 +52,7 @@
     function render() {
       const input = Object.fromEntries(new FormData(filters));
       const matches = providers.filter(provider =>
-        (!input['min-rating'] || !provider.live && Number(averageRating.toFixed(1)) >= Number(input['min-rating'])) &&
+        true &&
         (!input.state || provider.state === input.state) &&
         (!input.service || provider.services.includes(input.service)) &&
         (!input.equipment || provider.equipment.includes(input.equipment)) &&
@@ -61,7 +61,7 @@
       );
       matches.sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || (sort.value ? a[sort.value].localeCompare(b[sort.value]) : 0));
       count.textContent = `${matches.length} inspector${matches.length === 1 ? '' : 's'}`;
-      results.innerHTML = matches.map(card).join('') || '<div class="empty">No sample inspectors match these filters.</div>';
+      results.innerHTML = matches.map(card).join('') || '<div class="empty">No inspectors match these filters.</div>';
       chips.replaceChildren();
       for (const [key, value] of Object.entries(input).filter(([, value]) => value.trim())) {
         const chip = document.createElement('button');
@@ -174,7 +174,7 @@
       if (job.hidden) { form.querySelector('[data-continue]').click(); return; }
       const values = new FormData(form);
       rows = fields.map(([key, label]) => [label, values.get(key)?.trim()]).filter(([, value]) => value);
-      if (provider) rows.unshift(['Inspector', provider.name + ' (sample provider)']);
+      if (provider) rows.unshift(['Inspector', provider.name + '']);
       const summary = review.querySelector('[data-summary]');
       summary.replaceChildren(...rows.map(([label, value]) => {
         const group = document.createElement('div');
@@ -224,12 +224,12 @@
     }
     document.title = provider.name + ' | Container Junction';
     const photos = window.marketDemo.directoryGallery('inspectors',provider);
-    const tabs = [['overview','Overview'],['gallery','Gallery'],['example-job','Example Job'],['inspector-checks','Inspector Checks'],['reviews','Reviews'],['direct-quote','Get a Quote']].filter(([id])=>(id!=='gallery'||photos.length)&&(id!=='reviews'||!provider.live));
+    const tabs = [['overview','Overview'],['gallery','Gallery'],['inspector-checks','Inspector Checks'],['direct-quote','Get a Quote']].filter(([id])=>(id!=='gallery'||photos.length)&&(id!=='reviews'||!provider.live));
     const heading = (id, title) => `<div class="profile-heading-row"><h2 id="${id}">${title}</h2><a class="profile-top-link inspection-up" href="#profile-top" aria-label="Back to top">↑</a></div>`;
     profile.innerHTML = `
       <div class="wrap profile-breadcrumb"><a href="${directory}">Container Inspection Directory</a></div>
       <section class="wrap profile-heading"><div class="profile-banner inspection-photo inspection-photo-${provider.photo}" aria-hidden="true"></div>
-      <div class="profile-identity">${logo(provider)}<div><div class="carrier-name-row">${provider.live?'':'<span class="profile-demo">Sample provider</span>'}${badge(provider)}</div><h1>${provider.name}</h1><p>${provider.coverage}</p>${provider.live?'':`<a href="#reviews" class="profile-review-link">${rating}</a>`}</div><a class="btn profile-primary-quote" href="#direct-quote">Get a Quote</a></div></section>
+      <div class="profile-identity">${logo(provider)}<div><div class="carrier-name-row">${badge(provider)}</div><h1>${provider.name}</h1><p>${provider.coverage}</p>${provider.live?'':`<a href="#reviews" class="profile-review-link">${rating}</a>`}</div><a class="btn profile-primary-quote" href="#direct-quote">Get a Quote</a></div></section>
       <nav class="wrap profile-sections" aria-label="Profile sections">${tabs.map(([id,title]) => `<a href="#${id}">${title}</a>`).join('')}</nav>
       <div class="wrap profile-layout"><div class="profile-content">
       <section aria-labelledby="overview">${heading('overview','Overview')}<div class="profile-about"><h3>About ${provider.name}</h3><p>${provider.content?.description || `This inspection business serves ${provider.coverage}.`}</p><p>For pre-purchase work, ask for the exact container number, dated photos, visible defects and anything the inspector could not access. For a hire handover, specify whether you need an on-hire report, off-hire report or both.</p></div>
@@ -237,10 +237,10 @@
       <section aria-labelledby="gallery"${photos.length?'':' hidden'}>${heading('gallery','Inspection gallery')}<p>Photos of container areas covered in a condition report.</p>
       <div class="profile-gallery"><div class="profile-gallery-stage"><div class="gallery-main inspection-photo" role="img"></div><div class="gallery-controls"><button class="outline" type="button" data-photo-step="-1">Previous</button><p aria-live="polite" data-caption></p><button class="outline" type="button" data-photo-step="1">Next</button></div></div>
       <div class="gallery-thumbs">${photos.map((photo,index) => `<button type="button" class="inspection-photo" data-photo="${index}" aria-label="${photo.label || 'Photo '+(index+1)}" aria-pressed="false"></button>`).join('')}</div></div></section>
-      <section aria-labelledby="example-job">${heading('example-job','Example inspection job')}<div class="profile-example"><p>${provider.example}</p><details><summary>What’s in a sample report?</summary><ul><li>Container ID, size, type and inspection date</li><li>Photos and notes on accessible doors, seals, interior, floor and exterior</li><li>Visible dents, corrosion, holes or prior repairs</li><li>Access limitations and recommended follow-up</li></ul></details></div></section>
+      <section aria-labelledby="example-job" hidden>${heading('example-job','Example inspection job')}<div class="profile-example"><p>${provider.example}</p><details><summary>What’s in a sample report?</summary><ul><li>Container ID, size, type and inspection date</li><li>Photos and notes on accessible doors, seals, interior, floor and exterior</li><li>Visible dents, corrosion, holes or prior repairs</li><li>Access limitations and recommended follow-up</li></ul></details></div></section>
       <section aria-labelledby="inspector-checks">${heading('inspector-checks','Inspector checks')}<dl class="profile-specs">
       <div><dt>Credentials and insurance</dt><dd>Ask who will attend and confirm their relevant qualifications and insurance.</dd></div><div><dt>Depot access</dt><dd>Confirm the depot will make the specific unit accessible and ask about handling fees.</dd></div><div><dt>Reporting</dt><dd>Confirm photo coverage, turnaround and any inspection limits.</dd></div><div><dt>Shipping / CSC</dt><dd>Ask who is authorised to carry out the required examination and what documentation you will receive.</dd></div></dl></section>
-      <section aria-labelledby="reviews"${provider.live?' hidden':''}>${heading('reviews','Reviews')}<p>${rating}. These are illustrative reviews.</p><label class="inspection-review-filter">Filter reviews<select data-rating><option value="">All star ratings</option><option value="5">5 stars</option><option value="4">4 stars</option></select></label><div data-reviews></div></section>
+      <section aria-labelledby="reviews" hidden>${heading('reviews','Reviews')}<p>${rating}. These are illustrative reviews.</p><label class="inspection-review-filter">Filter reviews<select data-rating><option value="">All star ratings</option><option value="5">5 stars</option><option value="4">4 stars</option></select></label><div data-reviews></div></section>
       <section class="direct-quote" aria-labelledby="direct-quote" data-direct-quote>${heading('direct-quote','Get a Quote from ' + provider.name)}<p>Preview a direct request for this inspector. You can download your request to share. No enquiry will be sent.</p>${quoteForm(provider)}</section>
       <section class="profile-quote profile-quote-bottom"><h2>Get Multiple Quotes</h2><p>Prepare one inspection request to compare providers.</p><a class="btn" href="${request}">Post Your Request</a></section>
       </div><aside class="profile-aside">
