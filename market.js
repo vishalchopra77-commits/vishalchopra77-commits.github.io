@@ -2446,15 +2446,17 @@
     const condition = conditions.includes(query.get('condition')) ? query.get('condition') : '';
     const state = states.includes(query.get('state')) ? query.get('state') : '';
     const q = (query.get('q') || '').replace(/[^\p{L}\p{N} \-]/gu,' ').replace(/\s+/g,' ').trim().slice(0,60);
+    const port = (query.get('port') || '').replace(/[^\p{L}\p{N} \-()]/gu,' ').replace(/\s+/g,' ').trim().slice(0,60);
     if (mode) request = request.eq('mode',mode);
     if (size) request = request.eq('size',size);
     if (condition) request = request.eq('condition',condition);
     if (state) request = request.eq('state',state);
+    if (port) request = request.ilike('specs->>port',`%${port.replace(/[()]/g,'')}%`);
     if (q) request = request.or(`title.ilike.*${q}*,city.ilike.*${q}*`);
     const records = await unwrap(request);
-    const filtered = Boolean(size || condition || state || q);
+    const filtered = Boolean(size || condition || state || q || port);
     const option = (value,current) => `<option value="${esc(value)}"${value===current?' selected':''}>${esc(value)}</option>`;
-    const tabLink = (label,value) => { const params = new URLSearchParams(); if (value) params.set('mode',value); for (const [k,v] of Object.entries({q,size,condition,state})) if (v) params.set(k,v); const text = params.toString(); return `<a class="outline" href="/market/${text ? '?'+text : ''}"${value===mode ? ' aria-current="page"' : ''}>${label}</a>`; };
+    const tabLink = (label,value) => { const params = new URLSearchParams(); if (value) params.set('mode',value); for (const [k,v] of Object.entries({q,size,condition,state,port})) if (v) params.set(k,v); const text = params.toString(); return `<a class="outline" href="/market/${text ? '?'+text : ''}"${value===mode ? ' aria-current="page"' : ''}>${label}</a>`; };
     return `<div class="market-actions">${tabLink('All Listings','')}${modes.map(value=>tabLink(value,value)).join('')}${user ? '<a class="btn" href="/account/">My Account</a>' : '<a class="btn" href="/account/">Join or Sign In</a>'}</div>
       <form class="market-filters" method="get" action="/market/" role="search" aria-label="Filter listings">
         ${mode ? `<input type="hidden" name="mode" value="${esc(mode)}">` : ''}
@@ -2462,6 +2464,7 @@
         <label>Size<select name="size"><option value="">Any size</option>${sizes.map(v=>option(v,size)).join('')}</select></label>
         <label>Condition<select name="condition"><option value="">Any condition</option>${conditions.map(v=>option(v,condition)).join('')}</select></label>
         <label>State<select name="state"><option value="">Any state</option>${states.map(v=>option(v,state)).join('')}</select></label>
+        <label>Port<input type="search" name="port" value="${esc(port)}" maxlength="60" list="port-list" autocomplete="off" placeholder="e.g. Fremantle">${portList()}</label>
         <button class="btn" type="submit">Search</button>${filtered ? `<a class="outline" href="${mode ? '/market/?mode='+encodeURIComponent(mode) : '/market/'}">Clear filters</a>` : ''}
       </form>
       <p class="market-result-count" role="status">${records.length} ${records.length===1 ? 'listing' : 'listings'}${filtered ? ' match your search' : ''}${records.length===100 ? ' (showing the newest 100)' : ''}</p>
