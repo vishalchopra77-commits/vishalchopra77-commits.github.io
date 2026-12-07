@@ -85,7 +85,7 @@ function publishedCard(item) {
     ${auction?`<div class="auction-card-schedule"><p class="auction-card-start"><strong>Starts</strong> <time datetime="${item.startsAt}">${auctionTime(item,item.startsAt,true)}</time></p>${auctionClock(item)}</div>`:''}
     <div class="card-body"><h3>${escapeCard(item.title)}</h3><p class="card-meta">${escapeCard(item.city)}, ${escapeCard(item.state)} · ${escapeCard(item.condition)}</p>${incomingLabel(item) ? `<p class="stock-badge">${escapeCard(incomingLabel(item))}</p>` : ''}${item.watchers || item.views ? `<p class="card-social">${item.watchers ? `<span>♥ ${item.watchers} watching</span>` : ''}${item.views ? `<span>${item.views} view${item.views===1?'':'s'}</span>` : ''}</p>` : ''}
     <p class="pricing">${priceText(item)} <small>${label}</small></p>
-    <div class="auction-card-actions"><a class="btn listing-action" href="/market/listing/?id=${encodeURIComponent(item.id)}">${auction?'View Auction':'View Details'}</a>${auction?`<button type="button" class="outline" data-reminder-lot="${escapeCard(item.id)}">Remind Me</button>`:''}</div></div>
+    <div class="auction-card-actions"><button type="button" class="outline card-save" data-card-save="${escapeCard(item.id)}" aria-pressed="${savedIds.has(item.id)}">${savedIds.has(item.id)?'♥ Saved':'♡ Save'}</button><a class="btn listing-action" href="/market/listing/?id=${encodeURIComponent(item.id)}">${auction?'View Auction':'View Details'}</a>${auction?`<button type="button" class="outline" data-reminder-lot="${escapeCard(item.id)}">Remind Me</button>`:''}</div></div>
   </article>`;
 }
 
@@ -106,6 +106,45 @@ document.addEventListener('click', event => {
     headers: {apikey: config.publishableKey, 'content-type': 'application/json'},
     body: JSON.stringify({p_id: id, p_kind: 'click', p_visitor: cardVisitor()})
   }).catch(() => {});
+});
+
+// Save (heart) on cards. This page has no sign-in library, so it reads the member's stored session and calls the same database functions.
+const savedIds = new Set();
+function memberToken() {
+  try {
+    const ref = new URL(window.marketConfig.supabaseUrl).hostname.split('.')[0];
+    const session = JSON.parse(localStorage.getItem(`sb-${ref}-auth-token`) || 'null');
+    return session?.access_token && (!session.expires_at || session.expires_at * 1000 > Date.now()) ? session.access_token : null;
+  } catch { return null; }
+}
+const memberRpc = (name, body, token) => fetch(window.marketConfig.supabaseUrl + '/rest/v1/rpc/' + name, {
+  method: 'POST', headers: {apikey: window.marketConfig.publishableKey, authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify(body)
+});
+async function loadSavedIds() {
+  const token = memberToken();
+  if (!token || !window.marketConfig) return;
+  try {
+    const response = await memberRpc('my_favourites', {}, token);
+    if (response.ok) (await response.json()).forEach(row => savedIds.add(row.listing_id));
+  } catch {}
+}
+document.addEventListener('click', async event => {
+  const button = event.target.closest?.('[data-card-save]');
+  if (!button) return;
+  const token = memberToken();
+  if (!token) { location.assign('/account/'); return; }
+  button.disabled = true;
+  try {
+    const response = await memberRpc('toggle_favourite', {p_id: button.dataset.cardSave}, token);
+    if (response.status === 401) { location.assign('/account/'); return; }
+    if (response.ok) {
+      const saved = await response.json();
+      saved ? savedIds.add(button.dataset.cardSave) : savedIds.delete(button.dataset.cardSave);
+      button.setAttribute('aria-pressed', String(saved));
+      button.textContent = saved ? '♥ Saved' : '♡ Save';
+    } else button.title = 'You cannot save your own listing.';
+  } catch {}
+  button.disabled = false;
 });
 
 const card = item => {
@@ -307,6 +346,7 @@ if (filters) {
     panel.querySelector('summary').focus({preventScroll: true});
   });
   render();
+  loadSavedIds().then(() => { if (savedIds.size) render(); });
 }
 
 for (const dropdown of document.querySelectorAll('.nav-dropdown')) {

@@ -399,3 +399,6 @@
 .stock-badge { display: inline-block; margin: 0 0 .4rem; padding: .15rem .55rem; border-radius: 999px; background: #fff4d6; color: #7a4b00; font-size: .85rem; font-weight: 700; }
 .stock-note { border-left: 4px solid #e0a100; background: #fff9e8; padding: .6rem .8rem; }
 .card-social { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin: 0 0 .4rem; font-size: .85rem; font-weight: 600; color: #47616f; }
+
+.card-save { padding: .55rem .9rem; }
+.card-save[aria-pressed="true"] { background: #fdf0d0; border-color: #e5a823; }
