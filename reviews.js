@@ -3,6 +3,48 @@
 (() => {
   const config = window.marketConfig;
   if (!config?.supabaseUrl || !config.publishableKey) return;
+  // Star ratings on cards (listing and directory lists): finds cards by their links, asks for the average of approved reviews, shows it only when there is one.
+  const cardKinds = [['listing', /^\/market\/listing\/\?id=([0-9a-f-]{36})/i], ['carriers', /profile\/\?carrier=([A-Za-z0-9_-]{1,80})/], ['brokers', /profile\/\?broker=([A-Za-z0-9_-]{1,80})/], ['inspectors', /profile\/\?inspector=([A-Za-z0-9_-]{1,80})/]];
+  let cardTimer = 0;
+  const scanCards = async () => {
+    const wanted = new Map();
+    for (const card of document.querySelectorAll('article:not([data-cj-rated])')) {
+      for (const link of card.querySelectorAll('a[href]')) {
+        const href = link.getAttribute('href') || '';
+        const hit = cardKinds.map(([k, re]) => [k, href.match(re)]).find(([, m]) => m);
+        if (!hit) continue;
+        card.dataset.cjRated = '1';
+        const list = wanted.get(hit[0]) || wanted.set(hit[0], []).get(hit[0]);
+        list.push([card, hit[1][1]]);
+        break;
+      }
+    }
+    for (const [k, entries] of wanted) {
+      try {
+        const response = await fetch(config.supabaseUrl + '/rest/v1/rpc/public_review_stats', {
+          method: 'POST', headers: {apikey: config.publishableKey, authorization: 'Bearer ' + config.publishableKey, 'content-type': 'application/json'},
+          body: JSON.stringify({p_kind: k, p_ids: [...new Set(entries.map(([, id]) => id))]})
+        });
+        if (!response.ok) continue;
+        const stats = new Map((await response.json()).map(row => [row.target_id, row]));
+        for (const [card, id] of entries) {
+          const row = stats.get(id);
+          const heading = card.querySelector('h2, h3');
+          if (!row || !heading || card.querySelector('.cj-card-rating')) continue;
+          const holder = heading.closest('.carrier-name-row') || heading;
+          const line = document.createElement('p');
+          line.className = 'cj-card-rating';
+          line.innerHTML = `<span style="color:#d98a00;letter-spacing:1px" role="img" aria-label="${row.average} out of 5 stars">${'★'.repeat(Math.round(row.average))}${'☆'.repeat(5 - Math.round(row.average))}</span> <small>${Number(row.average).toFixed(1)} (${row.review_count} review${row.review_count === 1 ? '' : 's'})</small>`;
+          line.style.margin = '.2rem 0';
+          holder.insertAdjacentElement('afterend', line);
+        }
+      } catch {}
+    }
+  };
+  const queueScan = () => { clearTimeout(cardTimer); cardTimer = setTimeout(scanCards, 400); };
+  const watchCards = () => { queueScan(); new MutationObserver(queueScan).observe(document.body, {childList: true, subtree: true}); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchCards); else watchCards();
+
   const path = location.pathname;
   const params = new URLSearchParams(location.search);
   let kind = '', target = '';
