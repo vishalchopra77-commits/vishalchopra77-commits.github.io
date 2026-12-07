@@ -1824,8 +1824,8 @@
         const locked = account.role !== 'Member' || account.id === user.id;
         const field = (label,value) => `<div><span>${label}</span><strong>${esc(value || '—')}</strong></div>`;
         content = `<p><a href="${adminHref('members')}">← Back to users</a></p>` + section(esc(title),
-          `<div class="admin-stat-strip">${field('Email',account.email)}${field('Role',account.role)}${field('Account',account.suspended?'Suspended':'Active')}${field('Email verified',account.verified?'Yes':'No')}${field('Joined',date(account.created_at))}${field('Last signed in',account.last_sign_in_at?date(account.last_sign_in_at):'Never')}</div>
-          <div class="admin-stat-strip">${field('Seller type',profile?.seller_type)}${field('Location',[profile?.city,profile?.state,profile?.postcode].filter(Boolean).join(', '))}${field('Mobile',profile?.mobile)}${field('Enquiries sent',counts?.sent)}${field('Enquiries received',counts?.received)}</div>
+          `<div class="admin-stat-strip admin-facts">${field('Email',account.email)}${field('Role',account.role)}${field('Account',account.suspended?'Suspended':'Active')}${field('Email verified',account.verified?'Yes':'No')}${field('Joined',date(account.created_at))}${field('Last signed in',account.last_sign_in_at?date(account.last_sign_in_at):'Never')}</div>
+          <div class="admin-stat-strip admin-facts">${field('Seller type',profile?.seller_type)}${field('Location',[profile?.city,profile?.state,profile?.postcode].filter(Boolean).join(', '))}${field('Mobile',profile?.mobile)}${field('Enquiries sent',counts?.sent)}${field('Enquiries received',counts?.received)}</div>
           ${account.placeholder ? '<p class="admin-notice">Placeholder account for sample website content. It cannot sign in.</p>' : ''}`) +
           section(`Listings · ${userListings.length}`,adminTable(['Listing','Type','Location','Price','Status','Actions'],userListings.map(item=>[
             esc(item.title),esc(item.mode),esc(item.city+', '+item.state),esc(nativeMoney(item.price,item)),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(String(item.status).replaceAll('_',' '))}</span>`,
@@ -1853,6 +1853,13 @@
       ]);
       const ownerOf = new Map((ownersResult.data || []).map(row=>[row.group_name+':'+row.record_id,row]));
       const {data:members} = membersResult;
+      const listingCounts = new Map();
+      if (members?.length) {
+        const owned = await unwrap(api.from('market_listings').select('owner_id').eq('demo',false).in('owner_id',members.slice(0,25).map(member=>member.id)).limit(5000)).catch(()=>[]) || [];
+        for (const row of owned) listingCounts.set(row.owner_id,(listingCounts.get(row.owner_id) || 0)+1);
+        for (const row of ownersResult.data || []) if (row.group_name === 'listings' && row.owner_id) listingCounts.set(row.owner_id,(listingCounts.get(row.owner_id) || 0)+1);
+      }
+      const listingCountLink = member => { const count = listingCounts.get(member.id) || 0; return `<a class="admin-count-link" href="${adminHref('members','&user='+encodeURIComponent(member.id))}" title="Show this user's listings" aria-label="${count} listing${count===1?'':'s'} for ${esc(member.display_name || member.email || 'this user')}">${count} listing${count===1?'':'s'}</a>`; };
       if (catalogue.data) window.marketDemo.apply(catalogue.data);
       const identityRows = [];
       const sampleListings = window.marketDemo.all('listings');
@@ -1886,7 +1893,7 @@
       const searchForm = `<form class="admin-search workspace-filter admin-filter-compact" action="/admin/"><input type="hidden" name="view" value="members"><input type="hidden" name="tab" value="${userTab}">
         <label>Search by name or email<input type="search" name="q" value="${esc(search)}" maxlength="120"></label><span></span><button class="btn">Search</button>${search ? `<a href="${adminHref(view,'&tab='+userTab)}">Clear</a>` : '<span></span>'}</form>`;
       const accounts = members ? section('User accounts',`<p class="admin-result-count">Showing ${accountRows.length} account${accountRows.length===1?'':'s'}${pageNumber ? ' · page '+(pageNumber+1) : ''}</p>` + adminTable(['User','Role','Email','Account','Joined','Last signed in','Actions'],accountRows.map(member=>[
-          `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${initials(member)}</span><span><strong>${esc(member.display_name || member.email || 'Account')}</strong><small class="admin-sub">${esc(member.display_name ? member.email : '')}</small></span></span>`,rolePill(member.role),
+          `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${initials(member)}</span><span><strong>${esc(member.display_name || member.email || 'Account')}</strong> ${listingCountLink(member)}<small class="admin-sub">${esc(member.display_name ? member.email : '')}</small></span></span>`,rolePill(member.role),
           `<span class="admin-pill" data-listing-status="${member.verified?'published':'pending'}">${member.verified ? 'Verified' : 'Unverified'}</span>`,
           member.suspended ? '<span class="admin-pill" data-listing-status="changes_requested">Suspended</span>' : '<span class="admin-pill" data-listing-status="published">Active</span>',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
           [`<a href="${adminHref('members','&user='+encodeURIComponent(member.id))}">Profile and listings</a>`,member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Reviewer access</a>` : '',
