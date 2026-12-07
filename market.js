@@ -54,7 +54,7 @@
     features:['Valid CSC plate','Forklift pockets','Lockable lockbox','Ventilation','Power and lighting','Shelving fitted','Insulated','Recently repainted','Container number visible','Photos show the actual unit'],
     handling:['Delivery available','Pickup welcome','Inspection welcome','Forklift on site','Truck access for semi-trailers','Open weekdays only']
   };
-  const specLabels = {colour:'Colour',doors:'Doors',floor:'Floor',grade:'Grade',age:'Age',gst:'GST',availability:'Availability',billing:'Billing',bond:'Bond',increment:'Bid increment',stock:'Stock status',arrival:'Expected arrival'};
+  const specLabels = {colour:'Colour',doors:'Doors',floor:'Floor',grade:'Grade',age:'Age',gst:'GST',availability:'Availability',billing:'Billing',bond:'Bond',increment:'Bid increment',stock:'Stock status',arrival:'Expected arrival',port:'Nearest port'};
   const modeSpecs = {
     'Buy Now':{selects:[],terms:['Price negotiable','Deposit accepted','Multiple units available','Pickup within 7 days']},
     Hire:{selects:[['availability','Availability',['Available now','Within 1 week','Within 2 weeks','Made to order']],['billing','Billing',['Weekly','Fortnightly','Monthly']],['bond','Bond',['No bond','One week bond','Four weeks bond']]],
@@ -1794,6 +1794,8 @@
     `<option${value===current?' selected':''}>${esc(value)}</option>`).join('')}</select></label>`;
   const specChecks = (name,legend,values,current=[]) => `<fieldset class="spec-checks"><legend>${legend}</legend>${[...new Set([...values,...current])].map(value=>
     `<label><input type="checkbox" name="spec_${name}" value="${esc(value)}"${current.includes(value)?' checked':''}> ${esc(value)}</label>`).join('')}</fieldset>`;
+  const auPorts = ['Port of Fremantle','Port Hedland','Dampier','Port of Brisbane','Gladstone','Townsville','Cairns','Port Botany (Sydney)','Newcastle','Port Kembla','Port of Melbourne','Geelong','Port Adelaide','Port of Hobart','Burnie','Devonport','Darwin','Port of Auckland','Tauranga','Singapore','Shanghai','Ningbo','Shenzhen','Hong Kong','Los Angeles','Rotterdam'];
+  const portList = () => `<datalist id="port-list">${auPorts.map(name=>`<option value="${esc(name)}">`).join('')}</datalist>`;
   function specFields(specs,mode) {
     const own = specs || {};
     const modeGroup = ([key,config]) => `<div data-spec-mode="${key}" hidden><div class="market-fields">${config.selects.map(([name,label,values])=>specSelect(name,label,values,own[name])).join('')}</div>
@@ -1891,6 +1893,7 @@
         <label>Country<select name="country">${world() ? world().countryOptions(rowCountry) : '<option value="AU">Australia</option>'}</select></label>
         <label>Pickup suburb or city<input name="city" maxlength="100" list="au-places" value="${esc(row.city)}" required>${placeList()}</label>
         <label>State, province or region<input name="state" list="region-list" maxlength="60" value="${esc(row.state || (creating ? profile?.state : '') || '')}" required></label>${regionList(rowCountry)}</div>
+        <label>Nearest port or depot <small>Optional. Helps buyers and transport providers plan delivery.</small><input name="spec_port" maxlength="80" list="port-list" autocomplete="off" value="${esc((row.specs||{}).port||'')}" placeholder="e.g. Port of Fremantle">${portList()}</label>
         <label>Inspection and pickup instructions<textarea name="pickup" minlength="4" maxlength="1800" rows="4" required>${esc(row.pickup || (creating ? 'Pickup by appointment. Please confirm access and loading with the seller.' : ''))}</textarea></label>`)}
       ${photoEditor(listingPhotos(row),'containers')}
       ${creating?`<label class="record-editor-check"><input type="checkbox" name="authority"> I have authority to list this container and confirm the details are accurate.</label>`:''}
