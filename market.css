@@ -133,7 +133,14 @@ button.text-btn.danger{border:0;background:none;text-decoration:underline;cursor
 .report-bar { flex: 1 1 0; min-width: 3px; background: #075777; border-radius: 2px 2px 0 0; }
 .report-axis { display: flex; justify-content: space-between; font-size: .8rem; color: #5b7280; margin: .25rem 0 0; }
 .report-foot { margin-top: 1.5rem; font-size: .8rem; color: #5b7280; }
+fieldset.report-status { border: 1px solid #c4d1da; border-radius: 8px; padding: 6px 10px; margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+fieldset.report-status legend { font-size: .8rem; font-weight: 700; color: #47616f; padding: 0 4px; }
+fieldset.report-status label.check { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; }
+.portfolio-report h3 { margin: 1.25rem 0 .5rem; }
 @media print {
+  .workspace-menu, .admin-sidebar, .admin-topline, .workspace-account { display: none !important; }
+  .admin-console { display: block !important; }
+  .portfolio-report .admin-filter-bar { display: none !important; }
   .header, .site-footer, .skip, .no-print, #market-status, .admin-entry-brand { display: none !important; }
   body { background: #fff !important; }
   .wrap, .section, main { padding: 0 !important; margin: 0 !important; max-width: none !important; }
@@ -141,3 +148,6 @@ button.text-btn.danger{border:0;background:none;text-decoration:underline;cursor
   .report-chart, .stat-tiles > div, .report-timeline > div, .report-bar { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .listing-report h2, .report-chart, .stat-tiles { break-inside: avoid; }
 }
+.portfolio-report .admin-filter-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 12px; align-items: end; margin: 1rem 0; }
+.portfolio-report .admin-filter-bar fieldset { grid-column: 1 / -1; }
+.portfolio-report .admin-filter-bar label, .portfolio-report .admin-filter-bar select, .portfolio-report .admin-filter-bar input:not([type=checkbox]) { min-width: 0; max-width: 100%; }

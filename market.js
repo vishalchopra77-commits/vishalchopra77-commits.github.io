@@ -454,8 +454,81 @@
           <button class="outline"${deletion.error?' disabled':''}>Request account deletion</button></form>`);
   }
 
+  const reportStatuses = [['draft','Draft'],['pending','Awaiting review'],['changes_requested','Changes requested'],['published','Live'],['archived','Archived / ended']];
+  let portfolioData = null;
+  async function portfolioPanel(base,admin) {
+    const iso = value => value.toISOString().slice(0,10);
+    const today = new Date();
+    const daysAgo = n => { const d = new Date(today); d.setDate(d.getDate()-n); return iso(d); };
+    const preset = query.get('range') || '30';
+    let from = null, to = iso(today);
+    if (preset === 'custom') { from = /^\d{4}-\d{2}-\d{2}$/.test(query.get('from')||'') ? query.get('from') : daysAgo(30); to = /^\d{4}-\d{2}-\d{2}$/.test(query.get('to')||'') ? query.get('to') : to; }
+    else if (preset === 'month') from = iso(new Date(today.getFullYear(),today.getMonth(),1));
+    else if (preset === 'all') from = null;
+    else from = daysAgo(['7','30','90','365'].includes(preset) ? Number(preset)-1 : 29);
+    const picked = query.getAll('status').filter(value=>reportStatuses.some(([key])=>key===value));
+    const filters = {to, sort:['views','clicks','saves','enquiries','title','listed'].includes(query.get('sort')) ? query.get('sort') : 'views'};
+    if (from) filters.from = from;
+    if (picked.length) filters.status = picked;
+    for (const key of ['mode','size','condition']) if (query.get(key)) filters[key] = query.get(key);
+    const text = (query.get('q')||'').trim().slice(0,120);
+    if (text) filters.q = text;
+    let sellers = [];
+    if (admin) {
+      if (uuidPattern.test(query.get('owner')||'')) filters.owner = query.get('owner');
+      sellers = (await unwrap(api.from('profiles').select('id,display_name').order('display_name').limit(300)).catch(()=>[])) || [];
+    }
+    const result = await api.rpc('listing_portfolio_report',{p_filters:filters});
+    if (result.error) return section('Performance report','<p class="admin-notice">'+esc(result.error.message.includes('does not exist') ? 'Reports need the latest database update (migration 034).' : result.error.message)+'</p>');
+    const data = portfolioData = result.data;
+    const rows = data.rows || [];
+    const label = value => dayText(value);
+    const change = (now,before) => before === null || before === undefined ? '' : before === 0 ? (now ? '<small>New activity</small>' : '<small>No change</small>') : `<small>${now>=before?'▲':'▼'} ${Math.abs(Math.round((now-before)/before*100))}% vs previous period</small>`;
+    const prev = data.previous;
+    const tile = (name,key) => `<div><dt>${name}</dt><dd>${data.totals[key]}</dd>${change(data.totals[key],prev?prev[key]:null)}</div>`;
+    const daily = data.daily || [];
+    const peak = Math.max(1,...daily.map(day=>day.views));
+    const chart = daily.length ? `<div class="report-chart" role="img" aria-label="Views per day">${daily.map(day=>`<span class="report-bar" style="height:${Math.max(4,Math.round(day.views/peak*100))}%" title="${esc(label(day.day))}: ${day.views} views, ${day.clicks} clicks"></span>`).join('')}</div>
+      <p class="report-axis"><span>${esc(label(daily[0].day))}</span><span>${esc(label(daily[daily.length-1].day))}</span></p>` : '<p class="market-note">No daily activity in this period.</p>';
+    const rangeLabel = data.from ? `${label(data.from)} to ${label(data.to)}` : `All time to ${label(data.to)}`;
+    const pick = (name,labelText,values,current) => `<label>${labelText}<select name="${name}"><option value="">All</option>${values.map(value=>`<option${value===current?' selected':''}>${esc(value)}</option>`).join('')}</select></label>`;
+    const presets = [['7','Last 7 days'],['30','Last 30 days'],['90','Last 90 days'],['month','This month'],['365','Last 12 months'],['all','All time'],['custom','Custom dates']];
+    const form = `<form class="admin-filter-bar no-print" method="get" id="portfolio-filters"><input type="hidden" name="view" value="${admin?'reports':'performance'}">
+      <label>Date range<select name="range">${presets.map(([key,name])=>`<option value="${key}"${key===preset?' selected':''}>${name}</option>`).join('')}</select></label>
+      <label>From<input type="date" name="from" value="${esc(from||'')}"></label><label>To<input type="date" name="to" value="${esc(to)}"></label>
+      <fieldset class="report-status"><legend>Status</legend>${reportStatuses.map(([key,name])=>`<label class="check"><input type="checkbox" name="status" value="${key}"${picked.includes(key)?' checked':''}> ${name}</label>`).join('')}</fieldset>
+      ${pick('mode','Type',modes,query.get('mode')||'')}${pick('size','Size',['10 ft','20 ft','40 ft'],query.get('size')||'')}${pick('condition','Condition',['New','Used'],query.get('condition')||'')}
+      ${admin?`<label>Seller<select name="owner"><option value="">All sellers</option>${sellers.map(item=>`<option value="${esc(item.id)}"${item.id===filters.owner?' selected':''}>${esc(item.display_name||item.id)}</option>`).join('')}</select></label>`:''}
+      <label>Title contains<input type="search" name="q" value="${esc(text)}" maxlength="120" placeholder="Listing title"></label>
+      <label>Sort by<select name="sort">${[['views','Most views'],['clicks','Most clicks'],['saves','Most saved'],['enquiries','Most enquiries'],['listed','Newest listed'],['title','Title A–Z']].map(([key,name])=>`<option value="${key}"${key===filters.sort?' selected':''}>${name}</option>`).join('')}</select></label>
+      <button class="btn">Apply</button><a href="${base}">Reset</a></form>`;
+    const statusName = key => (reportStatuses.find(([k])=>k===key)||[0,key])[1];
+    const table = adminTable(['Listing','Type','Status','Listed','Views','Clicks','Saved','Enquiries'],rows.map(item=>[
+      `<a href="/report/?id=${esc(item.id)}"><strong>${esc(item.title)}</strong></a><br><small>${esc(item.size)} · ${esc(item.condition)} · ${esc(item.city)}, ${esc(item.state)}</small>`,
+      esc(item.mode),`<span class="admin-pill" data-listing-status="${esc(item.status)}">${esc(statusName(item.status))}</span>`,item.listed_at?esc(dayText(item.listed_at.slice(0,10))):'—',item.views,item.clicks,item.saves,item.enquiries]),'No listings match these filters.');
+    return `<article class="listing-report portfolio-report">
+      <div class="market-actions no-print"><button type="button" class="btn" data-print-report>Download PDF</button><button type="button" class="outline" data-portfolio-csv>Download CSV</button></div>
+      ${form}
+      <header class="report-head"><div><p class="eyebrow">Listing performance</p><h2>${admin?'All listings':'My listings'}</h2>
+      <p class="market-note">${esc(rangeLabel)} · ${data.listing_count} listing${data.listing_count===1?'':'s'}${data.listing_count>=500?' (first 500 shown, narrow the filters)':''} · Generated ${esc(date(data.generated_at))}</p></div></header>
+      <dl class="stat-tiles report-tiles">${tile('Views','views')}${tile('Clicks','clicks')}${tile('Saved','saves')}${tile('Enquiries','enquiries')}</dl>
+      <h3>Views per day</h3>${chart}
+      <h3>Listings</h3>${table}
+      <p class="report-foot">Views count one per visitor per day and exclude the seller's own visits. Saved counts show how many people saved a listing, never who. Bids are not tracked until online bidding is enabled. Figures for earlier periods only count activity recorded since tracking began.</p></article>`;
+  }
+  const csvCell = value => { const text = String(value ?? ''); return /^[=+\-@\t\r]/.test(text) ? "'"+text : text; };
+  const downloadPortfolioCsv = () => {
+    if (!portfolioData) return;
+    const head = ['Title','Type','Status','Size','Condition','Price','Currency','City','State','Created','Listed','Views','Clicks','Saved','Enquiries','Views (all time)'];
+    const lines = [head,...(portfolioData.rows||[]).map(r=>[r.title,r.mode,r.status,r.size,r.condition,r.price,r.currency,r.city,r.state,r.created_at,r.listed_at,r.views,r.clicks,r.saves,r.enquiries,r.views_total])]
+      .map(row=>row.map(cell=>'"'+csvCell(cell).replace(/"/g,'""')+'"').join(','));
+    const blob = new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+    const link = document.createElement('a'); link.href = URL.createObjectURL(blob);
+    link.download = `listing-performance-${portfolioData.from||'all'}-to-${portfolioData.to}.csv`; document.body.append(link); link.click(); link.remove(); setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  };
+
   async function accountPage() {
-    const sections = {overview:'Overview',listings:'My Listings',enquiries:'Enquiries',directory:'My Directory Profiles',favourites:'Saved Listings',profile:'Seller Profile',settings:'Account Settings'};
+    const sections = {overview:'Overview',listings:'My Listings',enquiries:'Enquiries',directory:'My Directory Profiles',performance:'Performance',favourites:'Saved Listings',profile:'Seller Profile',settings:'Account Settings'};
     const view = Object.hasOwn(sections,query.get('view')) ? query.get('view') : 'overview';
     const href = key => '/account/?view='+key;
     let content;
@@ -464,6 +537,8 @@
       content = profilePanel();
     } else if (view === 'enquiries') {
       content = await enquiriesPanel();
+    } else if (view === 'performance') {
+      content = await portfolioPanel('/account/?view=performance',false);
     } else if (view === 'favourites') {
       content = await favouritesPanel();
     } else if (view === 'settings') {
@@ -1501,6 +1576,7 @@
     directory:'M3 5h7l2 2h9v12H3z',
     members:'M15 19v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4 M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
     reports:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
+    performance:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
     team:'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z M9 12l2 2 4-4',
     audit:'M6 3h12v18H6z M9 8h6m-6 4h6m-6 4h4',
     settings:'M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-6 2v4',
@@ -1734,7 +1810,7 @@
         content = period + (report ? `<div class="admin-stat-strip">${[['Accounts created',report.joined],['Signed in',report.signed_in],['Registered accounts',report.members],
           ['Enquiries',enquiryRows.reduce((sum,[,count])=>sum+count,0)]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>
           <div class="admin-report-grid">${reportBars('Enquiries by channel',enquiryRows,adminHref('enquiries'),'Open enquiries')}${reportBars('Published inventory by type',types,adminHref('listings'),'Open listings')}</div>` +
-          section('Recent listing activity',activityTable(report.activity)) : reportUnavailable);
+          section('Recent listing activity',activityTable(report.activity)) : reportUnavailable) + await portfolioPanel('/admin/?view=reports',true);
       }
     } else if (view === 'members' && /^[0-9a-f-]{36}$/.test(query.get('user') || '')) {
       const {data:detail,error:detailError} = await api.rpc('admin_user_detail',{p_id:query.get('user')});
@@ -2386,6 +2462,7 @@
       location.reload();
     });
     bind('[data-print-report]','click',async ()=>{ window.print(); });
+    bind('[data-portfolio-csv]','click',async ()=>{ downloadPortfolioCsv(); });
     bind('[data-copy-report-link]','click',async ()=>{ try { await navigator.clipboard.writeText(location.href); setStatus('Link copied. It only opens for the listing owner and our team after sign-in.'); } catch { setStatus('Copy the address from your browser.',true); } });
     bind('[data-favourite]','click',async button=>{
       if (!user) { location.assign('/account/'); return; }
