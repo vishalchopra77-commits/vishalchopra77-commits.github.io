@@ -829,7 +829,7 @@
       }
     }
     return workspaceShell({area:'Member area',roleLabel:'Member',base:'/account/',view,sections,href,content,
-      heading:query.has('new')?'New Directory Profile':query.has('edit') ? (view==='directory'?'Edit Directory Profile':'Edit Listing') : sections[view],
+      heading:query.has('new')?({brokers:'Join as a Customs Broker',carriers:'Join as a Transport Provider',inspectors:'Join as a Container Inspector'}[query.get('group')] || 'Join the Directory'):query.has('edit') ? (view==='directory'?'Edit Directory Profile':'Edit Listing') : sections[view],
       action:query.has('edit')||query.has('new')?'':view==='directory'?'<a class="btn" href="/account/?view=directory&new=1">Add Directory Profile</a>':'<a class="btn" href="/submit-listing/">Submit Listing</a>'});
   }
 
