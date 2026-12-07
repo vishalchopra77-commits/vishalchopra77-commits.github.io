@@ -8,6 +8,22 @@
   const listingId = uuidPattern.test(query.get('id') || '') ? query.get('id') : null;
   const modes = ['Buy Now','Hire','Auction'];
   let pendingListingIds = new Set();
+  let listingStats = new Map();
+  function visitorId() {
+    try {
+      let value = localStorage.getItem('cj-visitor');
+      if (!/^[0-9a-f-]{36}$/.test(value || '')) { value = crypto.randomUUID(); localStorage.setItem('cj-visitor',value); }
+      return value;
+    } catch { return crypto.randomUUID(); }
+  }
+  async function loadListingStats(ids) {
+    const wanted = ids.filter(id=>uuidPattern.test(String(id)));
+    if (!wanted.length) return;
+    const result = await api.rpc('my_listing_stats',{p_ids:wanted.slice(0,200)});
+    for (const item of result.data || []) listingStats.set(item.listing_id,item);
+  }
+  const statsLine = id => { const item = listingStats.get(id); return item ? `${item.views} views · ${item.clicks} clicks · ${item.saves} saved · ${item.enquiries} enquir${item.enquiries===1?'y':'ies'}` : ''; };
+  const reportLink = id => `<a href="/report/?id=${esc(id)}">Performance report</a>`;
   const stockChoices = ['In stock','In transit','Pre-sale'];
   const dayText = value => { const [y,m,d] = String(value).split('-').map(Number); return new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(Date.UTC(y,m-1,d))); };
   const todayIso = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`; };
@@ -406,6 +422,19 @@
       ${adminTable(['Name','Token','Created','Last used','Status','Action'],rows,'No AI connections yet.')}`);
   }
 
+  async function favouritesPanel() {
+    const result = await api.rpc('my_favourites');
+    if (result.error) return section('Saved listings','<p class="admin-notice">Saved listings need the latest database update (migration 032).</p>');
+    const rows = result.data || [];
+    return section('Saved listings',`<p>Listings you are watching. We do not tell sellers who saved their listing, only how many people did.</p>` + adminTable(['Listing','Type','Price','Location','Saved','Action'],rows.map(item=>{
+      const live = item.status === 'published';
+      const info = stockInfo({stock:item.stock,arrival:item.arrival});
+      return [live ? `<a href="${listingUrl(item.listing_id)}"><strong>${esc(item.title)}</strong></a>${info?.label ? `<br><small>${esc(info.label)}</small>` : ''}` : `<strong>${esc(item.title)}</strong><br><small>No longer available</small>`,
+        esc(item.mode),shownPrice(item.price,item),esc(item.city+', '+item.state),esc(date(item.saved_at)),
+        `<button type="button" class="text-btn" data-unsave="${esc(item.listing_id)}">Remove</button>`];
+    }),'You have not saved any listings yet. Use the heart on a listing to add it here.'));
+  }
+
   async function settingsPanel() {
     const deletion = await api.rpc('my_deletion_request');
     const state = deletion.error ? null : deletion.data;
@@ -426,7 +455,7 @@
   }
 
   async function accountPage() {
-    const sections = {overview:'Overview',listings:'My Listings',enquiries:'Enquiries',directory:'My Directory Profiles',profile:'Seller Profile',settings:'Account Settings'};
+    const sections = {overview:'Overview',listings:'My Listings',enquiries:'Enquiries',directory:'My Directory Profiles',favourites:'Saved Listings',profile:'Seller Profile',settings:'Account Settings'};
     const view = Object.hasOwn(sections,query.get('view')) ? query.get('view') : 'overview';
     const href = key => '/account/?view='+key;
     let content;
@@ -435,6 +464,8 @@
       content = profilePanel();
     } else if (view === 'enquiries') {
       content = await enquiriesPanel();
+    } else if (view === 'favourites') {
+      content = await favouritesPanel();
     } else if (view === 'settings') {
       content = await settingsPanel();
     } else if (view === 'directory') {
@@ -470,13 +501,14 @@
         if (catalogueResult.data) window.marketDemo.apply(catalogueResult.data);
         sampleOwned = (mine.data || []).map(item=>window.marketDemo.all('listings').find(record=>String(record.id)===item.record_id)).filter(Boolean);
       }
+      await loadListingStats(rows.map(row=>row.id));
       if (!editing) await loadPendingListings();
       const sampleTable = adminTable(['Listing','Type','Status','Location','Action'],sampleOwned.map(record=>[
         `<strong>${esc(record.title)}</strong>`,esc(record.mode),`<span class="admin-pill" data-listing-status="${record.hidden?'pending':'published'}">${record.hidden?'Hidden':'Published'} · Sample</span>`,esc(record.city+', '+record.state),
         record.hidden ? '—' : `<a href="${demoListingUrl(record)}">View listing ↗</a>`]),'');
-      const table = records => adminTable(['Listing','Type','Status','Created','Action'],records.map(row=>[
+      const table = records => adminTable(['Listing','Type','Status','Created','Performance','Action'],records.map(row=>[
         `<strong>${esc(row.title)}</strong>`,esc(row.mode),`<span class="admin-pill" data-listing-status="${row.status}">${esc(titleCase(row.status))}</span>${pendingPill(row.id)}${stockPill(row)}`,
-        esc(date(row.created_at)),(['draft','changes_requested'].includes(row.status)
+        esc(date(row.created_at)),['published','archived'].includes(row.status) ? `${esc(statsLine(row.id)) || '—'}<br>${reportLink(row.id)}` : '—',(['draft','changes_requested'].includes(row.status)
           ? `<a href="/submit-listing/?id=${row.id}">Edit listing</a>` + (row.status==='changes_requested' ? ` <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>` : '')
           : row.status==='published' ? `<a href="${listingUrl(row.id)}">View listing ↗</a> <a href="${recordEditHref('/account/','listings',row.id)}">Edit page</a> <button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
           : row.status==='pending' ? `<button type="button" class="text-btn" data-withdraw="${row.id}">Withdraw</button>`
@@ -1339,7 +1371,16 @@
     if (error) throw error;
   }
 
+  function performancePanel(row,creating) {
+    const item = !creating && row.id ? listingStats.get(row.id) : null;
+    if (!item) return '';
+    return `<section class="listing-performance" aria-label="Listing performance"><h3>Performance</h3>
+      <dl class="stat-tiles"><div><dt>Views</dt><dd>${item.views}</dd></div><div><dt>Last 7 days</dt><dd>${item.views_7d}</dd></div><div><dt>Clicks</dt><dd>${item.clicks}</dd></div><div><dt>Saved</dt><dd>${item.saves}</dd></div><div><dt>Enquiries</dt><dd>${item.enquiries}</dd></div></dl>
+      <p>${reportLink(row.id)} · views count each person once per day and exclude you. Clicks are taps from the listings pages.</p></section>`;
+  }
+
   async function listingContentForm(row,member=false,creating=false) {
+    if (!creating && row.id && !listingStats.has(row.id)) await loadListingStats([row.id]);
     const base = member?'/account/':'/admin/';
     // A published listing stays live while the owner's edits wait for review; editors see the proposed version.
     let pending = null;
@@ -1411,7 +1452,7 @@
       <p class="admin-sub">Created ${esc(date(row.created_at))}. Approve, request changes and archive keep working as before. Other status changes are recorded in the audit log.</p>
       <div class="market-actions"><button class="btn">Apply Seller and Status</button></div></form>
       <div class="market-actions"><button type="button" class="outline danger" data-delete-listing="${esc(row.id)}" data-title="${esc(row.title)}" data-after="${base}?view=listings">Delete this listing</button></div>`) : '';
-    return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${reviewPanel}${statusPanel}${body}</div>`;
+    return `<div class="record-editor">${editorHeader(row.id?row:{title:'New Container Listing',status:'draft'},null,creating?base+'?view=listings':editorBackHref(base),row.id?listingUrl(row.id):'')}${reviewPanel}${performancePanel(row,creating)}${statusPanel}${body}</div>`;
   }
 
   function directoryCreation(group,member=false) {
@@ -1589,6 +1630,7 @@
         superadmin ? api.rpc('admin_catalogue_owners') : null
       ]);
       await loadPendingListings();
+      await loadListingStats(rows.filter(row=>!row.demo).map(row=>row.id));
       const sampleOwner = new Map((sampleOwnersResult?.data || []).filter(item=>item.group_name==='listings').map(item=>[item.record_id,item]));
       const ownerIds = [...new Set(rows.map(row=>row.owner_id))];
       const owners = matchingOwners || (ownerIds.length ? await unwrap(api.from('profiles').select('id,display_name').in('id',ownerIds)) : []);
@@ -1623,6 +1665,7 @@
           ? `<a href="/submit-listing/?id=${row.id}">Continue listing</a>` : `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page</a>`);
         if (row.status==='published') links.push(`<button type="button" class="text-btn" data-archive="${row.id}">Archive</button>`);
         if (superadmin) links.push(`<button type="button" class="text-btn" data-duplicate-listing="${row.id}" data-owner="${esc(row.owner_id)}">Duplicate</button>`);
+        if (['published','archived'].includes(row.status)) links.push(reportLink(row.id));
         if (row.status==='pending') links.push(`<a href="${tabHref('review')}">Review</a>`);
         return links.join(' ');
       };
@@ -1641,9 +1684,9 @@
           <div class="admin-review-head">${thumb(row)}<div class="admin-review-title"><h3>${esc(row.title)}</h3>
           <p class="admin-review-price">${priceLabel(row)}</p>
           <p class="admin-chips"><span>${esc(row.mode)}</span>${specs(row) ? specs(row).split(' · ').map(part=>`<span>${esc(part)}</span>`).join('') : ''}<span>${esc(row.city+', '+row.state)}</span></p></div></div>
-          <p class="admin-sub">By ${sellerName(row)} · Submitted ${esc(date(row.created_at))}</p>
+          <p class="admin-sub">By ${sellerName(row)} · Submitted ${esc(date(row.created_at))}</p>${statsLine(row.id) ? `<p class="admin-sub">${esc(statsLine(row.id))}</p>` : ''}
           ${row.description ? `<p class="admin-review-desc">${esc(row.description.length>220 ? row.description.slice(0,220)+'…' : row.description)}</p>` : ''}
-          <p class="admin-review-links"><a href="${listingUrl(row.id)}" target="_blank" rel="noopener">Open full listing ↗</a>${superadmin && !row.demo ? `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a><button type="button" class="text-btn" data-duplicate-listing="${row.id}" data-owner="${esc(row.owner_id)}">Duplicate</button>` : ''}</p>
+          <p class="admin-review-links"><a href="${listingUrl(row.id)}" target="_blank" rel="noopener">Open full listing ↗</a>${superadmin && !row.demo ? `<a href="${recordEditHref('/admin/','listings',row.id)}">Edit page content</a>${reportLink(row.id)}<button type="button" class="text-btn" data-duplicate-listing="${row.id}" data-owner="${esc(row.owner_id)}">Duplicate</button>` : ''}</p>
           <form data-review="${row.id}">${reasonChecks()}<label>Review note <small>Required when requesting changes</small><textarea name="note" maxlength="2000" rows="2"></textarea></label>
           <div class="market-actions"><button class="btn" name="action" value="published">Approve and Publish</button><button class="outline" name="action" value="changes_requested">Request Changes</button></div></form>
         </article>`).join('')}</div>`;
@@ -1929,8 +1972,22 @@
     if (!row) return section('Listing unavailable','<a href="/market/">Browse Marketplace</a>');
     const seller = (await unwrap(api.rpc('public_seller',{p_id:row.id})))?.[0];
     const enquire = row.status === 'published' && !row.demo && row.owner_id !== user?.id;
-    return `<div class="market-actions"><a class="outline" href="/market/">Browse Marketplace</a></div>` +
-      section(esc(row.title),`<p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}${row.demo ? ' · Demo' : ''}</p>
+    const live = row.status === 'published' && !row.demo;
+    let pub = null, saved = false;
+    if (live) {
+      if (row.owner_id !== user?.id) await api.rpc('record_listing_event',{p_id:row.id,p_kind:'view',p_visitor:visitorId()});
+      const [stats,favourite] = await Promise.all([api.rpc('listing_public_stats',{p_ids:[row.id]}),user && row.owner_id !== user.id ? api.rpc('is_favourite',{p_id:row.id}) : null]);
+      pub = stats.data?.[0] || null;
+      saved = favourite?.data === true;
+    }
+    const social = pub ? `<p class="listing-social"><span>${pub.views} view${pub.views===1?'':'s'}</span> · <span data-watchers>${pub.watchers} watching</span></p>` : '';
+    const saveButton = live && row.owner_id !== user?.id ? `<button type="button" class="outline favourite-btn" data-favourite="${esc(row.id)}" aria-pressed="${saved}">${saved ? '♥ Saved' : '♡ Save'}</button>` : '';
+    let ownerPanel = '';
+    if (user && live === true || user && row.status === 'archived') {
+      if (row.owner_id === user.id || isStaff()) { await loadListingStats([row.id]); ownerPanel = performancePanel(row,false); }
+    }
+    return `<div class="market-actions"><a class="outline" href="/market/">Browse Marketplace</a></div>` + ownerPanel +
+      section(esc(row.title),`<p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}${row.demo ? ' · Demo' : ''}</p>${social}${saveButton}
       ${publicListingGallery(row)}
       <p><strong>${shownPrice(row.price,row)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}${listedAt(row.price,row) ? `<br><small>${esc(listedAt(row.price,row))}. Converted prices are approximate; you pay in ${esc(row.currency || 'AUD')}.</small>` : ''}</p>
       ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state,row.country,row.time_zone))} · Closes ${esc(zonedDate(row.closes_at,row.state,row.country,row.time_zone))}. Live bidding is pending launch.</p>` : ''}
@@ -1938,6 +1995,40 @@
       <h3>Inspection and Pickup</h3><p class="market-note">${esc(row.pickup)}</p>`) +
       (seller ? section('Seller Details',`<p><strong>${esc(seller.display_name)}</strong> · ${esc(seller.seller_type)}</p>${seller.mobile ? `<a href="tel:${esc(seller.mobile)}">Call ${esc(seller.mobile)}</a>` : ''}`) : '') +
       (enquire ? section('Contact Seller',user ? '<form id="market-enquiry"><label>Your message<textarea name="body" minlength="5" maxlength="3000" required rows="4"></textarea></label><button class="btn">Send Enquiry</button></form>' : signIn()) : '');
+  }
+
+  // Printable listing performance report for owners, agents and admins ("Save as PDF" uses the browser's print dialog).
+  async function reportPage() {
+    if (!listingId) return section('Report unavailable','<p>Open a report from a listing in your account or the admin area.</p>');
+    const result = await api.rpc('listing_report',{p_id:listingId});
+    if (result.error) return section('Report unavailable','<p>This report is only available to the listing owner and our team.</p>');
+    const report = result.data, item = report.listing;
+    const when = value => value ? new Intl.DateTimeFormat('en-AU',{dateStyle:'long'}).format(new Date(value)) : '—';
+    const days = report.daily || [];
+    const peak = Math.max(1,...days.map(day=>day.views));
+    const finished = report.ended_at ? when(report.ended_at) : item.status === 'published' ? 'Still live' : item.status === 'archived' ? 'Date not recorded' : '—';
+    const bars = days.length ? `<div class="report-chart" role="img" aria-label="Views per day">${days.map(day=>`<span class="report-bar" style="height:${Math.max(4,Math.round(day.views/peak*100))}%" title="${esc(dayText(day.day))}: ${day.views} views"></span>`).join('')}</div>
+      <p class="report-axis"><span>${esc(dayText(days[0].day))}</span><span>${esc(dayText(days[days.length-1].day))}</span></p>` : '<p class="market-note">No daily views recorded yet.</p>';
+    const bidsTile = item.mode === 'Auction' ? `<div><dt>Bids</dt><dd>${report.bids ?? 'n/a'}</dd><small>${report.bids === null ? 'Online bidding is not enabled yet' : ''}</small></div>` : '';
+    const incoming = stockInfo({stock:item.stock,arrival:item.arrival});
+    return `<article class="listing-report">
+      <div class="market-actions no-print"><button type="button" class="btn" data-print-report>Download PDF</button><button type="button" class="outline" data-copy-report-link>Copy link</button><a class="outline" href="${page === 'report' && isStaff() ? '/admin/?view=listings' : '/account/?view=listings'}">Back to listings</a></div>
+      <p class="no-print market-note">“Download PDF” opens your browser's print window. Choose “Save as PDF” as the destination, then email the file to your client.</p>
+      <header class="report-head"><div><p class="report-kicker">Container Junction · Listing performance report</p><h1>${esc(item.title)}</h1>
+        <p>${esc(item.mode)} · ${esc(item.size || '')} · ${esc(item.condition || '')} · ${esc(item.city)}, ${esc(item.state)}</p>
+        <p><strong>${esc(new Intl.NumberFormat('en-AU',{style:'currency',currency:item.currency || 'AUD',maximumFractionDigits:0}).format(item.price))} ${esc(item.currency || 'AUD')}</strong>${item.mode==='Hire' ? ' per week' : item.mode==='Auction' ? ' opening bid' : ''}${incoming?.label ? ` · ${esc(incoming.label)}` : ''}</p></div>
+        ${item.photo_path ? `<img class="report-photo" data-path="${esc(item.photo_path)}" alt="" hidden>` : ''}</header>
+      <dl class="stat-tiles report-tiles"><div><dt>Views</dt><dd>${report.views}</dd><small>${report.views_7d} in the last 7 days</small></div>
+        <div><dt>Clicks</dt><dd>${report.clicks}</dd><small>from the listings pages</small></div>
+        <div><dt>Saved</dt><dd>${report.saves}</dd><small>people watching</small></div>
+        <div><dt>Enquiries</dt><dd>${report.enquiries}</dd></div>${bidsTile}</dl>
+      <h2>Timeline</h2>
+      <dl class="report-timeline"><div><dt>Listed</dt><dd>${esc(when(report.started_at))}</dd></div><div><dt>Finished</dt><dd>${esc(finished)}</dd></div>
+        <div><dt>Days live</dt><dd>${report.days_live ?? '—'}</dd></div><div><dt>Status</dt><dd>${esc(titleCase(item.status))}</dd></div>
+        ${item.mode === 'Auction' ? `<div><dt>Auction opened</dt><dd>${esc(when(item.starts_at))}</dd></div><div><dt>Auction closes</dt><dd>${esc(when(item.closes_at))}</dd></div>` : ''}</dl>
+      <h2>Views per day</h2>${bars}
+      <p class="report-foot">Prepared ${esc(when(report.generated_at))}${report.seller ? ` for ${esc(report.seller)}` : ''}. Views count each visitor once per day and exclude the seller. Clicks are taps from the listing pages. The number of people who saved the listing is shown; their identities are never shared.</p>
+    </article>`;
   }
 
   async function requestPage() {
@@ -1977,8 +2068,8 @@
       return;
     }
     profile = user ? await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle()) : null;
-    const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage};
-    root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && ['account','submit','admin','request'].includes(page) ? signIn() : await choices[page]();
+    const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage,report:reportPage};
+    root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && ['account','submit','admin','request','report'].includes(page) ? signIn() : await choices[page]();
     if (window.matchMedia('(max-width: 900px)').matches) root.querySelector('.workspace-menu')?.removeAttribute('open');
     root.removeAttribute('aria-busy');
     try { const flash = sessionStorage.getItem('cj-flash'); if (flash) { sessionStorage.removeItem('cj-flash'); setStatus(flash); } } catch { /* storage unavailable */ }
@@ -2289,6 +2380,23 @@
       if (!confirm('Revoke this connection? Any AI using it will stop working immediately.')) return;
       await unwrap(api.rpc('revoke_ai_token',{p_id:button.dataset.revokeAi}));
       location.reload();
+    });
+    for (const node of root.querySelectorAll('[data-unsave]')) bind(`[data-unsave="${node.dataset.unsave}"]`,'click',async button=>{
+      await unwrap(api.rpc('toggle_favourite',{p_id:button.dataset.unsave}));
+      location.reload();
+    });
+    bind('[data-print-report]','click',async ()=>{ window.print(); });
+    bind('[data-copy-report-link]','click',async ()=>{ try { await navigator.clipboard.writeText(location.href); setStatus('Link copied. It only opens for the listing owner and our team after sign-in.'); } catch { setStatus('Copy the address from your browser.',true); } });
+    bind('[data-favourite]','click',async button=>{
+      if (!user) { location.assign('/account/'); return; }
+      const saved = await unwrap(api.rpc('toggle_favourite',{p_id:button.dataset.favourite}));
+      button.setAttribute('aria-pressed',String(saved));
+      button.textContent = saved ? '♥ Saved' : '♡ Save';
+      const stats = await api.rpc('listing_public_stats',{p_ids:[button.dataset.favourite]});
+      const watchers = stats.data?.[0]?.watchers ?? 0;
+      const holder = root.querySelector('[data-watchers]');
+      if (holder) holder.textContent = `${watchers} watching`;
+      setStatus(saved ? 'Saved to your watchlist.' : 'Removed from your watchlist.');
     });
     bind('#market-export','click',async ()=>{
       const data = await unwrap(api.rpc('export_my_data'));

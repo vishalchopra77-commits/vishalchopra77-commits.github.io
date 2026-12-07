@@ -83,11 +83,30 @@ function publishedCard(item) {
   return `<article class="card">
     <div class="photo published-card-photo" data-cover-path="${escapeCard(item.photo_path)}" role="img" aria-label="${escapeCard(item.title)}"><span class="tag ${auction?'auction':item.mode==='Hire'?'hire':''}" ${auction?'data-auction-status':''}>${escapeCard(item.mode)}</span></div>
     ${auction?`<div class="auction-card-schedule"><p class="auction-card-start"><strong>Starts</strong> <time datetime="${item.startsAt}">${auctionTime(item,item.startsAt,true)}</time></p>${auctionClock(item)}</div>`:''}
-    <div class="card-body"><h3>${escapeCard(item.title)}</h3><p class="card-meta">${escapeCard(item.city)}, ${escapeCard(item.state)} · ${escapeCard(item.condition)}</p>${incomingLabel(item) ? `<p class="stock-badge">${escapeCard(incomingLabel(item))}</p>` : ''}
+    <div class="card-body"><h3>${escapeCard(item.title)}</h3><p class="card-meta">${escapeCard(item.city)}, ${escapeCard(item.state)} · ${escapeCard(item.condition)}</p>${incomingLabel(item) ? `<p class="stock-badge">${escapeCard(incomingLabel(item))}</p>` : ''}${item.watchers || item.views ? `<p class="card-social">${item.watchers ? `<span>♥ ${item.watchers} watching</span>` : ''}${item.views ? `<span>${item.views} view${item.views===1?'':'s'}</span>` : ''}</p>` : ''}
     <p class="pricing">${priceText(item)} <small>${label}</small></p>
     <div class="auction-card-actions"><a class="btn listing-action" href="/market/listing/?id=${encodeURIComponent(item.id)}">${auction?'View Auction':'View Details'}</a>${auction?`<button type="button" class="outline" data-reminder-lot="${escapeCard(item.id)}">Remind Me</button>`:''}</div></div>
   </article>`;
 }
+
+function cardVisitor() {
+  try {
+    let value = localStorage.getItem('cj-visitor');
+    if (!/^[0-9a-f-]{36}$/.test(value || '')) { value = crypto.randomUUID(); localStorage.setItem('cj-visitor', value); }
+    return value;
+  } catch { return crypto.randomUUID(); }
+}
+document.addEventListener('click', event => {
+  const link = event.target.closest?.('a.listing-action[href^="/market/listing/?id="]');
+  const config = window.marketConfig;
+  if (!link || !config?.supabaseUrl || !config.publishableKey) return;
+  const id = new URL(link.href, location.origin).searchParams.get('id');
+  fetch(config.supabaseUrl + '/rest/v1/rpc/record_listing_event', {
+    method: 'POST', keepalive: true,
+    headers: {apikey: config.publishableKey, 'content-type': 'application/json'},
+    body: JSON.stringify({p_id: id, p_kind: 'click', p_visitor: cardVisitor()})
+  }).catch(() => {});
+});
 
 const card = item => {
   const type = item.mode === 'Auction' ? 'auction' : item.mode === 'Hire' ? 'hire' : '';

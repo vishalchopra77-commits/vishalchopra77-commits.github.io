@@ -24,7 +24,24 @@
       const response=await fetch(config.supabaseUrl+'/rest/v1/market_listings?'+params,{
         headers:{apikey:config.publishableKey},signal:AbortSignal.timeout(4000)
       });
-      if(response.ok) window.publishedContainers=await response.json();
+      if(response.ok) {
+        window.publishedContainers=await response.json();
+        try {
+          const ids=window.publishedContainers.map(row=>row.id).slice(0,100);
+          if(ids.length) {
+            const counts=await fetch(config.supabaseUrl+'/rest/v1/rpc/listing_public_stats',{
+              method:'POST',headers:{apikey:config.publishableKey,'content-type':'application/json'},
+              body:JSON.stringify({p_ids:ids}),signal:AbortSignal.timeout(3000)
+            });
+            if(counts.ok) {
+              const byId=new Map((await counts.json()).map(item=>[item.listing_id,item]));
+              for(const row of window.publishedContainers) { const item=byId.get(row.id); if(item) { row.views=item.views; row.watchers=item.watchers; } }
+            }
+          }
+        } catch {
+          // Counts are optional; cards still render without them.
+        }
+      }
     } catch {
       // Preview catalogue remains available when live inventory is unreachable.
     }
