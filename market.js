@@ -1985,6 +1985,8 @@
         for (const row of owned) listingCounts.set(row.owner_id,(listingCounts.get(row.owner_id) || 0)+1);
         for (const row of ownersResult.data || []) if (row.group_name === 'listings' && row.owner_id) listingCounts.set(row.owner_id,(listingCounts.get(row.owner_id) || 0)+1);
       }
+      const directoryCounts = new Map();
+      for (const row of ownersResult.data || []) if (row.group_name !== 'listings' && row.owner_id) directoryCounts.set(row.owner_id,(directoryCounts.get(row.owner_id) || 0)+1);
       const typeNames = {listings:'Seller',inspectors:'Inspector',brokers:'Broker',carriers:'Carrier'};
       const typesOf = new Map();
       const addType = (id,type) => { if (!typesOf.has(id)) typesOf.set(id,new Set()); typesOf.get(id).add(type); };
@@ -1992,7 +1994,7 @@
       for (const [id,count] of listingCounts) if (count) addType(id,'Seller');
       const typePills = member => { const found = [...(typesOf.get(member.id) || [])]; const extra = member.role && member.role !== 'Member' ? [member.role] : [];
         return [...found,...extra].map(name=>rolePill(name)).join(' ') || '<span class="admin-sub">No listings or profiles yet</span>'; };
-      const listingCountLink = member => { const count = listingCounts.get(member.id) || 0; return `<a class="admin-count-link" href="${adminHref('members','&user='+encodeURIComponent(member.id))}" title="Show this user's listings" aria-label="${count} listing${count===1?'':'s'} for ${esc(member.display_name || member.email || 'this user')}">${count} listing${count===1?'':'s'}</a>`; };
+      const listingCountLink = member => { const count = (listingCounts.get(member.id) || 0) + (directoryCounts.get(member.id) || 0); return `<a class="admin-count-link" href="${adminHref('members','&user='+encodeURIComponent(member.id))}" title="Show this user's listings and directory profiles" aria-label="${count} listing${count===1?'':'s'} for ${esc(member.display_name || member.email || 'this user')}">${count} listing${count===1?'':'s'}</a>`; };
       if (catalogue.data) window.marketDemo.apply(catalogue.data);
       const identityRows = [];
       const sampleListings = window.marketDemo.all('listings');
