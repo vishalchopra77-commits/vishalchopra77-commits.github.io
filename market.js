@@ -168,6 +168,43 @@
     return data;
   }
 
+  // Admin "log in as this user". The admin's own session is kept in this tab (sessionStorage) so one click returns to admin.
+  async function startImpersonation(target,name) {
+    const reason = prompt('Why do you need to sign in as '+name+'?\nThis is recorded in the audit log.');
+    if (reason === null) return;
+    if (reason.trim().length < 5) throw new Error('Enter a reason of at least 5 characters.');
+    const session = (await api.auth.getSession()).data.session;
+    if (!session) throw new Error('Sign in again.');
+    setStatus('Switching…');
+    const {data,error} = await api.functions.invoke('admin-impersonate',{body:{target,reason:reason.trim()}});
+    if (error || !data?.token_hash) {
+      let detail = ''; try { detail = (await error.context.json()).error; } catch { /* no body */ }
+      throw new Error(detail || 'Could not switch to this user.');
+    }
+    sessionStorage.setItem('cj-admin-return',JSON.stringify({access_token:session.access_token,refresh_token:session.refresh_token,target,name}));
+    const {error:otpError} = await api.auth.verifyOtp({token_hash:data.token_hash,type:'magiclink'});
+    if (otpError) { sessionStorage.removeItem('cj-admin-return'); throw new Error('Could not switch to this user.'); }
+    location.assign('/account/');
+  }
+  function impersonationState() {
+    try { const saved = JSON.parse(sessionStorage.getItem('cj-admin-return') || 'null'); return saved && user && saved.target === user.id ? saved : null; } catch { return null; }
+  }
+  function showImpersonationBanner(saved) {
+    if (document.querySelector('.impersonation-bar')) return;
+    const bar = document.createElement('div');
+    bar.className = 'impersonation-bar'; bar.setAttribute('role','status');
+    bar.innerHTML = `<span>You are signed in as <strong>${esc(saved.name || user.email)}</strong> (admin switch). Actions you take here happen as this user.</span><button type="button">Return to admin</button>`;
+    bar.querySelector('button').addEventListener('click',async event=>{
+      event.currentTarget.disabled = true;
+      const {error} = await api.auth.setSession({access_token:saved.access_token,refresh_token:saved.refresh_token});
+      sessionStorage.removeItem('cj-admin-return');
+      if (error) { await api.auth.signOut(); location.assign('/admin/'); return; }
+      await api.rpc('admin_end_impersonation',{p_target:saved.target});
+      location.assign('/admin/');
+    });
+    document.body.prepend(bar);
+  }
+
   function accountLine() {
     const type = accountTypes[user?.user_metadata?.account_type];
     return `<p class="market-account-line">Signed in as <strong>${esc(user?.email || '')}</strong> · Account type: <strong>${esc(type ? type.label : 'Not chosen yet')}</strong> · <a href="/submit-listing/?changetype=1">${type ? 'Change' : 'Choose'}</a></p>`;
@@ -648,6 +685,7 @@
   }
 
   async function settingsPanel() {
+    if (impersonationState()) return section('Account settings','<p>Account settings, password and deletion are not available while you are signed in as another user. Use Return to admin first.</p>');
     const deletion = await api.rpc('my_deletion_request');
     const state = deletion.error ? null : deletion.data;
     const unavailable = deletion.error ? '<p class="admin-notice">Data export and account deletion need the latest database update.</p>' : '';
@@ -1936,6 +1974,20 @@
   };
   const workspaceIcon = key => `<svg class="workspace-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${workspaceIcons[key]}"/></svg>`;
 
+  const rowIconPaths = {
+    profile:workspaceIcons.profile, reviewer:workspaceIcons.team,
+    suspend:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M5.6 5.6l12.8 12.8',
+    reactivate:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M8 12l3 3 5-6',
+    delete:'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6m4-6v6',
+    switch:'M15 4h5v16h-5 M10 8l-4 4 4 4 M6 12h10'
+  };
+  // Icon-only action: always has a text label for screen readers and a hover title.
+  const rowIcon = (kind,label,attrs='',tag='button',extra='') => {
+    const svg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${rowIconPaths[kind]}"/></svg>`;
+    const cls = `icon-action${extra?' '+extra:''}`;
+    return tag==='a' ? `<a class="${cls}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${svg}</a>` : `<button type="button" class="${cls}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${svg}</button>`;
+  };
+
   function workspaceShell({area,roleLabel,base,view,sections,href,content,action='',heading=sections[view]}) {
     const staff = base === '/admin/';
     const listingLinks = staff
@@ -2196,6 +2248,8 @@
           section('Actions',`<div class="admin-actions-grid">
             ${locked ? '' : `<div class="admin-action-box"><h3>${account.suspended?'Account suspended':'Suspend'}</h3><p class="admin-sub">${account.suspended ? 'This account cannot sign in, and its published listings and directory profiles are offline. Reactivating restores exactly what was taken offline.' : 'Blocks sign-in and takes their published listings and directory profiles offline. Nothing is deleted, and reactivating restores it all.'}</p>
               <button type="button" class="outline" data-suspend="${esc(account.id)}" data-suspended="${account.suspended?'false':'true'}">${account.suspended?'Reactivate account':'Suspend account'}</button></div>`}
+            ${locked || account.suspended ? '' : `<div class="admin-action-box"><h3>Log in as this user</h3><p class="admin-sub">Opens their member area exactly as they see it, to help with a problem. You must give a reason, and it is recorded in the audit log. Use the banner at the top to return to admin.</p>
+              <button type="button" class="outline" data-impersonate="${esc(account.id)}" data-name="${esc(title)}">${rowIcon('switch','Log in as this user')} Log in as this user</button></div>`}
             <div class="admin-action-box"><h3>Delete</h3>${locked ? `<p class="admin-sub">${account.id===user.id ? 'You cannot delete your own account.' : 'Remove this account\'s admin or reviewer access before deleting it.'}</p>` :
               `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} real listing${userListings.length===1?'':'s'} (website-managed listings are unlinked, not deleted), plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>
               <button type="button" class="outline danger" data-delete-user="${esc(account.id)}" data-name="${esc(title)}" data-listings="${userListings.length}">Delete user and listings</button>`}</div></div>`);
@@ -2260,9 +2314,11 @@
           `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${initials(member)}</span><span><strong><a href="${adminHref('members','&user='+encodeURIComponent(member.id))}">${esc(member.display_name || member.email || 'Account')}</a></strong> ${listingCountLink(member)}<small class="admin-sub">${esc(member.display_name ? member.email : '')}</small></span></span>`,typePills(member),
           `<span class="admin-pill" data-listing-status="${member.verified?'published':'pending'}">${member.verified ? 'Verified' : 'Unverified'}</span>`,
           member.suspended ? '<span class="admin-pill" data-listing-status="changes_requested">Suspended</span>' : '<span class="admin-pill" data-listing-status="published">Active</span>',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
-          [`<a href="${adminHref('members','&user='+encodeURIComponent(member.id))}">Profile and listings</a>`,member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Reviewer access</a>` : '',
-            member.role !== 'Super admin' ? `<button type="button" class="text-btn" data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}">${member.suspended?'Reactivate':'Suspend'}</button>` : '',
-            member.role === 'Member' && member.id !== user.id ? `<button type="button" class="text-btn danger" data-delete-user="${esc(member.id)}" data-name="${esc(member.display_name || member.email || 'this user')}">Delete</button>` : ''].filter(Boolean).join(' ') || '—'
+          '<span class="icon-actions">'+([rowIcon('profile','Profile and listings',`href="${adminHref('members','&user='+encodeURIComponent(member.id))}"`,'a'),
+            member.verified && member.email && member.role !== 'Super admin' ? rowIcon('reviewer','Reviewer access',`href="${adminHref('team','&email='+encodeURIComponent(member.email))}"`,'a') : '',
+            member.role === 'Member' && !member.suspended && member.id !== user.id ? rowIcon('switch','Log in as this user',`data-impersonate="${esc(member.id)}" data-name="${esc(member.display_name || member.email || 'this user')}"`) : '',
+            member.role !== 'Super admin' ? rowIcon(member.suspended?'reactivate':'suspend',member.suspended?'Reactivate account':'Suspend account',`data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}"`) : '',
+            member.role === 'Member' && member.id !== user.id ? rowIcon('delete','Delete user',`data-delete-user="${esc(member.id)}" data-name="${esc(member.display_name || member.email || 'this user')}"`,'button','danger') : ''].filter(Boolean).join('') || '—')+'</span>'
         ]),'No matching accounts.') +
         `<nav class="admin-period" aria-label="User result pages">${pageNumber ? `<a href="${memberPage(pageNumber-1)}">Previous</a>` : ''}${members.length > 25 ? `<a href="${memberPage(pageNumber+1)}">Next</a>` : ''}</nav>`) : section('User accounts',reportUnavailable);
       content = searchForm + tabNav + (userTab==='accounts' ? strip + accounts : section('Sellers and providers on the website',
@@ -2515,6 +2571,8 @@
       return;
     }
     profile = user ? await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle()) : null;
+    const impersonating = impersonationState();
+    if (impersonating) showImpersonationBanner(impersonating);
     if (page === 'account' && !resetRequested && await onboardNewMember()) return;
     const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage,report:reportPage};
     root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && page === 'account' && linkProblem() ? expiredLinkCard() : !user && ['account','submit','admin','request','report'].includes(page) ? signIn() : await choices[page]();
@@ -2604,6 +2662,7 @@
       form.parentElement.querySelector('[data-account-type-next]').innerHTML = `Next: <a href="${esc(type.next)}">${esc(type.cta)}</a>`;
       setStatus('Account type saved: '+type.label+'.');
     });
+    for (const node of root.querySelectorAll('[data-impersonate]')) node.addEventListener('click',()=>startImpersonation(node.dataset.impersonate,node.dataset.name).catch(error=>setStatus(error.message || 'Could not switch to this user.',true)));
     bind('#market-resend-link','submit',async form=>{
       const email = form.elements.email.value.trim();
       const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl}});

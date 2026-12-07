@@ -397,3 +397,10 @@ label > input[type="checkbox"] { width:18px; height:18px; min-height:0; flex:non
 .review-rating label { display: inline-flex; align-items: center; gap: .3rem; font-weight: 400; }
 .review-rating label { white-space: nowrap; flex-direction: row; }
 .review-rating input[type=radio] { width: auto; margin: 0; flex: none; }
+.icon-actions { display: inline-flex; flex-wrap: nowrap; gap: .35rem; white-space: nowrap; }
+.icon-action { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid #c9d4dc; border-radius: 6px; background: #fff; color: #245a78; cursor: pointer; }
+.icon-action svg { width: 18px; height: 18px; }
+.icon-action:hover, .icon-action:focus-visible { background: #eef3f6; border-color: #245a78; }
+.icon-action.danger { color: #a52f27; }
+.icon-action.danger:hover, .icon-action.danger:focus-visible { background: #fbeceb; border-color: #a52f27; }
+.admin-action-box .outline svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: .25rem; }
