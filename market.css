@@ -9,6 +9,9 @@
 .market-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:1rem; }
 .market-list .market-panel { margin:0; }
 .market-photo { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:8px; }
+/* Reserve the photo box while the signed URL resolves, so cards do not jump when the image arrives. */
+.market-photo { background:#dbe6ec; }
+.market-photo:not([src]) { color:transparent; }
 .market-status-error { color:#8e241f; }
 #market-status:not(:empty) { margin-bottom:1rem; padding:.6rem .8rem; background:var(--paper); border-radius:7px; }
 .market-panel [hidden] { display:none; }

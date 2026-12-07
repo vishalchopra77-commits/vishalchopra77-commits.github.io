@@ -2441,7 +2441,7 @@
     if (modes.includes(mode)) request = request.eq('mode',mode);
     const records = await unwrap(request);
     return `<div class="market-actions"><a class="outline" href="/market/">All Listings</a>${modes.map(value=>`<a class="outline" href="/market/?mode=${encodeURIComponent(value)}">${value}</a>`).join('')}${user ? '<a class="btn" href="/account/">My Account</a>' : '<a class="btn" href="/account/">Join or Sign In</a>'}</div>
-      <div class="market-list">${records.map(record=>`<article class="market-panel"><img class="market-photo" data-path="${esc(record.photo_path)}" alt="Photo for ${esc(record.title)}" hidden>
+      <div class="market-list">${records.map(record=>`<article class="market-panel"><img class="market-photo" data-path="${esc(record.photo_path)}" alt="Photo for ${esc(record.title)}">
       <h2>${esc(record.title)}</h2><p>${esc(record.mode)} · ${esc(record.city)}, ${esc(record.state)}${record.demo ? ' · Demo' : ''}</p>
       <p><strong>${shownPrice(record.price,record)}</strong>${record.mode==='Hire' ? ' per week' : record.mode==='Auction' ? ' opening bid' : ''}${listedAt(record.price,record) ? `<br><small>${esc(listedAt(record.price,record))}</small>` : ''}</p>
       <a class="outline" href="${listingUrl(record.id)}">View Listing</a></article>`).join('') || '<p>No published listings in this category yet.</p>'}</div>`;
@@ -2451,7 +2451,7 @@
     const photos=listingPhotos(row);
     if (!photos.length) return '';
     return `<figure class="public-listing-gallery">
-      <img class="market-photo" data-path="${esc(photos[0].path)}" alt="${esc(photos[0].label || row.title)}" hidden>
+      <img class="market-photo" data-path="${esc(photos[0].path)}" alt="${esc(photos[0].label || row.title)}">
       <figcaption aria-live="polite">${esc(photos[0].label)}</figcaption>
       ${photos.length>1?`<div class="public-listing-thumbs" aria-label="Listing photos">${photos.map((photo,index)=>
         `<button class="outline" type="button" data-public-photo="${esc(photo.path)}" data-caption="${esc(photo.label)}" aria-pressed="${index===0}">
