@@ -170,13 +170,10 @@
 
   // Admin "log in as this user". The admin's own session is kept in this tab (sessionStorage) so one click returns to admin.
   async function startImpersonation(target,name) {
-    const reason = prompt('Why do you need to sign in as '+name+'?\nThis is recorded in the audit log.');
-    if (reason === null) return;
-    if (reason.trim().length < 5) throw new Error('Enter a reason of at least 5 characters.');
     const session = (await api.auth.getSession()).data.session;
     if (!session) throw new Error('Sign in again.');
     setStatus('Switching…');
-    const {data,error} = await api.functions.invoke('admin-impersonate',{body:{target,reason:reason.trim()}});
+    const {data,error} = await api.functions.invoke('admin-impersonate',{body:{target}});
     if (error || !data?.token_hash) {
       let detail = ''; try { detail = (await error.context.json()).error; } catch { /* no body */ }
       throw new Error(detail || 'Could not switch to this user.');
@@ -2248,7 +2245,7 @@
           section('Actions',`<div class="admin-actions-grid">
             ${locked ? '' : `<div class="admin-action-box"><h3>${account.suspended?'Account suspended':'Suspend'}</h3><p class="admin-sub">${account.suspended ? 'This account cannot sign in, and its published listings and directory profiles are offline. Reactivating restores exactly what was taken offline.' : 'Blocks sign-in and takes their published listings and directory profiles offline. Nothing is deleted, and reactivating restores it all.'}</p>
               <button type="button" class="outline" data-suspend="${esc(account.id)}" data-suspended="${account.suspended?'false':'true'}">${account.suspended?'Reactivate account':'Suspend account'}</button></div>`}
-            ${locked || account.suspended ? '' : `<div class="admin-action-box"><h3>Log in as this user</h3><p class="admin-sub">Opens their member area exactly as they see it, to help with a problem. You must give a reason, and it is recorded in the audit log. Use the banner at the top to return to admin.</p>
+            ${locked || account.suspended ? '' : `<div class="admin-action-box"><h3>Log in as this user</h3><p class="admin-sub">Opens their member area exactly as they see it, to help with a problem. The switch is recorded in the audit log. Use the banner at the top to return to admin.</p>
               <button type="button" class="outline" data-impersonate="${esc(account.id)}" data-name="${esc(title)}">${rowIcon('switch','Log in as this user')} Log in as this user</button></div>`}
             <div class="admin-action-box"><h3>Delete</h3>${locked ? `<p class="admin-sub">${account.id===user.id ? 'You cannot delete your own account.' : 'Remove this account\'s admin or reviewer access before deleting it.'}</p>` :
               `<p class="admin-sub">Permanently deletes the account, profile and all ${userListings.length} real listing${userListings.length===1?'':'s'} (website-managed listings are unlinked, not deleted), plus enquiries this user sent and replies they wrote. Unlinks or removes their directory profiles. Use Suspend instead if you may need the account back.</p>
@@ -2316,7 +2313,7 @@
           member.suspended ? '<span class="admin-pill" data-listing-status="changes_requested">Suspended</span>' : '<span class="admin-pill" data-listing-status="published">Active</span>',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
           '<span class="icon-actions">'+([rowIcon('profile','Profile and listings',`href="${adminHref('members','&user='+encodeURIComponent(member.id))}"`,'a'),
             member.verified && member.email && member.role !== 'Super admin' ? rowIcon('reviewer','Reviewer access',`href="${adminHref('team','&email='+encodeURIComponent(member.email))}"`,'a') : '',
-            member.role === 'Member' && !member.suspended && member.id !== user.id ? rowIcon('switch','Log in as this user',`data-impersonate="${esc(member.id)}" data-name="${esc(member.display_name || member.email || 'this user')}"`) : '',
+            member.role === 'Member' && !member.suspended && member.id !== user.id && !String(member.email||'').endsWith('.invalid') ? rowIcon('switch','Log in as this user',`data-impersonate="${esc(member.id)}" data-name="${esc(member.display_name || member.email || 'this user')}"`) : '',
             member.role !== 'Super admin' ? rowIcon(member.suspended?'reactivate':'suspend',member.suspended?'Reactivate account':'Suspend account',`data-suspend="${esc(member.id)}" data-suspended="${member.suspended?'false':'true'}"`) : '',
             member.role === 'Member' && member.id !== user.id ? rowIcon('delete','Delete user',`data-delete-user="${esc(member.id)}" data-name="${esc(member.display_name || member.email || 'this user')}"`,'button','danger') : ''].filter(Boolean).join('') || '—')+'</span>'
         ]),'No matching accounts.') +
@@ -2383,7 +2380,7 @@
         esc(date(item.requested_at)),esc(item.display_name ? item.display_name+' · '+item.email : item.email),esc(item.reason || '—'),esc(titleCase(item.status)),
         item.status==='open' ? `<button type="button" class="text-btn" data-deletion="${item.id}" data-action="approved">Approve and suspend</button> <button type="button" class="text-btn" data-deletion="${item.id}" data-action="declined">Decline</button>` : esc(date(item.handled_at))
       ]),'No deletion requests.')) +
-        section(`Admin switches · ${switches.error ? 0 : (switches.data||[]).filter(item=>item.action==='impersonation_started').length}`,switches.error ? '<p class="admin-notice">This list needs the latest database update (migration 043).</p>' : '<p class="admin-sub">Every time an admin signed in as a user to help with a problem. The reason is required and recorded.</p>' + adminTable(['When','Admin','What happened','Account','Reason'],(switches.data||[]).map(item=>[
+        section(`Admin switches · ${switches.error ? 0 : (switches.data||[]).filter(item=>item.action==='impersonation_started').length}`,switches.error ? '<p class="admin-notice">This list needs the latest database update (migration 043).</p>' : '<p class="admin-sub">Every time an admin signed in as a user to help with a problem.</p>' + adminTable(['When','Admin','What happened','Account','Reason'],(switches.data||[]).map(item=>[
           esc(date(item.created_at)),esc(item.admin_email || 'Unknown'),item.action==='impersonation_started' ? 'Switched into the account' : 'Returned to admin',
           /^[0-9a-f-]{36}$/i.test(item.target_id||'') ? `<a href="${adminHref('members','&user='+encodeURIComponent(item.target_id))}">${esc(item.target)}</a>` : esc(item.target || '—'),esc(item.reason || '—')
         ]),'No admin has switched into an account.')) +
