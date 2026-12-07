@@ -2437,14 +2437,35 @@
   async function marketPage() {
     let request = api.from('market_listings').select('id,title,mode,size,price,currency,country,city,state,demo,photo_path')
       .eq('status','published').order('created_at',{ascending:false}).limit(100);
-    const mode = query.get('mode');
-    if (modes.includes(mode)) request = request.eq('mode',mode);
+    const mode = modes.includes(query.get('mode')) ? query.get('mode') : '';
+    const sizes = ['10 ft','20 ft','40 ft'], conditions = ['New','Used'], states = ['WA','NSW','VIC','QLD','SA','TAS','NT','ACT'];
+    const size = sizes.includes(query.get('size')) ? query.get('size') : '';
+    const condition = conditions.includes(query.get('condition')) ? query.get('condition') : '';
+    const state = states.includes(query.get('state')) ? query.get('state') : '';
+    const q = (query.get('q') || '').replace(/[^\p{L}\p{N} \-]/gu,' ').replace(/\s+/g,' ').trim().slice(0,60);
+    if (mode) request = request.eq('mode',mode);
+    if (size) request = request.eq('size',size);
+    if (condition) request = request.eq('condition',condition);
+    if (state) request = request.eq('state',state);
+    if (q) request = request.or(`title.ilike.*${q}*,city.ilike.*${q}*`);
     const records = await unwrap(request);
-    return `<div class="market-actions"><a class="outline" href="/market/">All Listings</a>${modes.map(value=>`<a class="outline" href="/market/?mode=${encodeURIComponent(value)}">${value}</a>`).join('')}${user ? '<a class="btn" href="/account/">My Account</a>' : '<a class="btn" href="/account/">Join or Sign In</a>'}</div>
+    const filtered = Boolean(size || condition || state || q);
+    const option = (value,current) => `<option value="${esc(value)}"${value===current?' selected':''}>${esc(value)}</option>`;
+    const tabLink = (label,value) => { const params = new URLSearchParams(); if (value) params.set('mode',value); for (const [k,v] of Object.entries({q,size,condition,state})) if (v) params.set(k,v); const text = params.toString(); return `<a class="outline" href="/market/${text ? '?'+text : ''}"${value===mode ? ' aria-current="page"' : ''}>${label}</a>`; };
+    return `<div class="market-actions">${tabLink('All Listings','')}${modes.map(value=>tabLink(value,value)).join('')}${user ? '<a class="btn" href="/account/">My Account</a>' : '<a class="btn" href="/account/">Join or Sign In</a>'}</div>
+      <form class="market-filters" method="get" action="/market/" role="search" aria-label="Filter listings">
+        ${mode ? `<input type="hidden" name="mode" value="${esc(mode)}">` : ''}
+        <label>Search<input type="search" name="q" value="${esc(q)}" maxlength="60" placeholder="Title or town"></label>
+        <label>Size<select name="size"><option value="">Any size</option>${sizes.map(v=>option(v,size)).join('')}</select></label>
+        <label>Condition<select name="condition"><option value="">Any condition</option>${conditions.map(v=>option(v,condition)).join('')}</select></label>
+        <label>State<select name="state"><option value="">Any state</option>${states.map(v=>option(v,state)).join('')}</select></label>
+        <button class="btn" type="submit">Search</button>${filtered ? `<a class="outline" href="${mode ? '/market/?mode='+encodeURIComponent(mode) : '/market/'}">Clear filters</a>` : ''}
+      </form>
+      <p class="market-result-count" role="status">${records.length} ${records.length===1 ? 'listing' : 'listings'}${filtered ? ' match your search' : ''}${records.length===100 ? ' (showing the newest 100)' : ''}</p>
       <div class="market-list">${records.map(record=>`<article class="market-panel"><img class="market-photo" data-path="${esc(record.photo_path)}" alt="Photo for ${esc(record.title)}">
       <h2>${esc(record.title)}</h2><p>${esc(record.mode)} · ${esc(record.city)}, ${esc(record.state)}${record.demo ? ' · Demo' : ''}</p>
       <p><strong>${shownPrice(record.price,record)}</strong>${record.mode==='Hire' ? ' per week' : record.mode==='Auction' ? ' opening bid' : ''}${listedAt(record.price,record) ? `<br><small>${esc(listedAt(record.price,record))}</small>` : ''}</p>
-      <a class="outline" href="${listingUrl(record.id)}">View Listing</a></article>`).join('') || '<p>No published listings in this category yet.</p>'}</div>`;
+      <a class="outline" href="${listingUrl(record.id)}">View Listing</a></article>`).join('') || `<p>${filtered ? 'No listings match those filters. Try a different size or state, or clear the filters.' : 'No published listings in this category yet.'}</p>`}</div>`;
   }
 
   function publicListingGallery(row) {
