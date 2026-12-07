@@ -1859,6 +1859,13 @@
         for (const row of owned) listingCounts.set(row.owner_id,(listingCounts.get(row.owner_id) || 0)+1);
         for (const row of ownersResult.data || []) if (row.group_name === 'listings' && row.owner_id) listingCounts.set(row.owner_id,(listingCounts.get(row.owner_id) || 0)+1);
       }
+      const typeNames = {listings:'Seller',inspectors:'Inspector',brokers:'Broker',carriers:'Carrier'};
+      const typesOf = new Map();
+      const addType = (id,type) => { if (!typesOf.has(id)) typesOf.set(id,new Set()); typesOf.get(id).add(type); };
+      for (const row of ownersResult.data || []) if (row.owner_id && typeNames[row.group_name]) addType(row.owner_id,typeNames[row.group_name]);
+      for (const [id,count] of listingCounts) if (count) addType(id,'Seller');
+      const typePills = member => { const found = [...(typesOf.get(member.id) || [])]; const extra = member.role && member.role !== 'Member' ? [member.role] : [];
+        return [...found,...extra].map(name=>rolePill(name)).join(' ') || '<span class="admin-sub">No listings or profiles yet</span>'; };
       const listingCountLink = member => { const count = listingCounts.get(member.id) || 0; return `<a class="admin-count-link" href="${adminHref('members','&user='+encodeURIComponent(member.id))}" title="Show this user's listings" aria-label="${count} listing${count===1?'':'s'} for ${esc(member.display_name || member.email || 'this user')}">${count} listing${count===1?'':'s'}</a>`; };
       if (catalogue.data) window.marketDemo.apply(catalogue.data);
       const identityRows = [];
@@ -1892,8 +1899,8 @@
         ['Suspended',accountRows.filter(member=>member.suspended).length],['Unverified email',accountRows.filter(member=>!member.verified).length]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>` : '';
       const searchForm = `<form class="admin-search workspace-filter admin-filter-compact" action="/admin/"><input type="hidden" name="view" value="members"><input type="hidden" name="tab" value="${userTab}">
         <label>Search by name or email<input type="search" name="q" value="${esc(search)}" maxlength="120"></label><span></span><button class="btn">Search</button>${search ? `<a href="${adminHref(view,'&tab='+userTab)}">Clear</a>` : '<span></span>'}</form>`;
-      const accounts = members ? section('User accounts',`<p class="admin-result-count">Showing ${accountRows.length} account${accountRows.length===1?'':'s'}${pageNumber ? ' · page '+(pageNumber+1) : ''}</p>` + adminTable(['User','Role','Email','Account','Joined','Last signed in','Actions'],accountRows.map(member=>[
-          `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${initials(member)}</span><span><strong>${esc(member.display_name || member.email || 'Account')}</strong> ${listingCountLink(member)}<small class="admin-sub">${esc(member.display_name ? member.email : '')}</small></span></span>`,rolePill(member.role),
+      const accounts = members ? section('User accounts',`<p class="admin-result-count">Showing ${accountRows.length} account${accountRows.length===1?'':'s'}${pageNumber ? ' · page '+(pageNumber+1) : ''}</p>` + adminTable(['User','Type','Email','Account','Joined','Last signed in','Actions'],accountRows.map(member=>[
+          `<span class="admin-record-name"><span class="admin-avatar" aria-hidden="true">${initials(member)}</span><span><strong>${esc(member.display_name || member.email || 'Account')}</strong> ${listingCountLink(member)}<small class="admin-sub">${esc(member.display_name ? member.email : '')}</small></span></span>`,typePills(member),
           `<span class="admin-pill" data-listing-status="${member.verified?'published':'pending'}">${member.verified ? 'Verified' : 'Unverified'}</span>`,
           member.suspended ? '<span class="admin-pill" data-listing-status="changes_requested">Suspended</span>' : '<span class="admin-pill" data-listing-status="published">Active</span>',esc(date(member.created_at)),member.last_sign_in_at ? esc(date(member.last_sign_in_at)) : 'Never',
           [`<a href="${adminHref('members','&user='+encodeURIComponent(member.id))}">Profile and listings</a>`,member.verified && member.email && member.role !== 'Super admin' ? `<a href="${adminHref('team','&email='+encodeURIComponent(member.email))}">Reviewer access</a>` : '',
