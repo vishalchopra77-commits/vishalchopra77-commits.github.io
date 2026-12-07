@@ -62,7 +62,43 @@
     Auction:{selects:[['increment','Bid increment (AUD)',['25','50','100','250','500']]],terms:['Payment before pickup','Bank transfer only','Buyer arranges transport','Seller can assist with loading']}
   };
   const quoteGroups = {'Container Transport':'carriers','Container Inspection':'inspectors','Customs Brokers':'brokers'};
-  const quoteLabels = {containerSize:'Container size',quantity:'Quantity',origin:'From',destination:'To',requiredBy:'Needed by',notes:'Notes'};
+  const quoteLabels = {service:'Service needed',inspectionType:'Inspection type',containerSize:'Container size',quantity:'Quantity',loadStatus:'Loaded or empty',weight:'Approximate weight',
+    origin:'From',destination:'To',containerLocation:'Container location',listingLink:'Listing or link',accessArranged:'Access arranged',arrivalPort:'Arrival port',shipmentType:'Shipment type',
+    commodity:'Commodity',documentsReady:'Documents ready',deliveryPostcode:'Delivery postcode',unloading:'Unloading method',siteAccess:'Site access',timeWindow:'Preferred times',requiredBy:'Needed by',notes:'Notes'};
+  // One definition drives the request form, what is sent, and how the provider and admin read it. Every key is allowed by send_directory_quote (migration 046).
+  const sizeChoices = ['10 ft','20 ft','40 ft','Other'], quantityChoices = [...Array.from({length:10},(_,index)=>String(index+1)),'11 to 25','26 to 50','More than 50'];
+  const quoteSchemas = {
+    carriers:[
+      {key:'containerSize',label:'Container size',select:sizeChoices,hint:'Optional'},
+      {key:'quantity',label:'How many containers',select:quantityChoices,hint:'Optional'},
+      {key:'loadStatus',label:'Loaded or empty',select:['Empty','Loaded','Not sure']},
+      {key:'weight',label:'Approximate weight',placeholder:'e.g. 18,000 kg loaded',hint:'Optional'},
+      {key:'origin',label:'Pickup address or suburb',placeholder:'Street, suburb and postcode, or port or depot',list:'au-places',required:true},
+      {key:'destination',label:'Delivery address or suburb',placeholder:'Street, suburb and postcode',list:'au-places',required:true},
+      {key:'unloading',label:'Unloading at the delivery site',select:['Tilt tray, placed on the ground','Crane or forklift on site','Tail lift needed','Not sure'],hint:'Optional'},
+      {key:'siteAccess',label:'Site access',placeholder:'e.g. gravel track, gate width, low wires, steep driveway',hint:'Optional',wide:true},
+      {key:'timeWindow',label:'Preferred pickup and delivery times',placeholder:'e.g. weekdays 7am to 3pm',hint:'Optional'},
+      {key:'requiredBy',label:'Needed by',type:'date',hint:'Optional'}],
+    inspectors:[
+      {key:'inspectionType',label:'What do you need?',select:['Pre-purchase check before paying','CSC plate inspection','Condition report with photos','Other']},
+      {key:'containerSize',label:'Container size',select:sizeChoices,hint:'Optional'},
+      {key:'quantity',label:'How many containers',select:quantityChoices,hint:'Optional'},
+      {key:'containerLocation',label:'Where is the container?',placeholder:'Street, suburb and postcode, or depot',list:'au-places',required:true,wide:true},
+      {key:'listingLink',label:'Listing link or lot number',placeholder:'Paste the listing link or enter the lot reference',hint:'Optional',wide:true},
+      {key:'accessArranged',label:'Has the seller agreed to access?',select:['Yes, the seller agreed','Not yet','Not sure']},
+      {key:'requiredBy',label:'Inspection needed by',type:'date',hint:'Optional'}],
+    brokers:[
+      {key:'service',label:'Service needed',select:['Customs clearance','Sea freight','Quarantine and biosecurity','Import documentation','Not sure']},
+      {key:'arrivalPort',label:'Arrival port',select:['Fremantle (Perth)','Port Botany (Sydney)','Melbourne','Brisbane','Adelaide','Darwin','Hobart','Other or not sure'],required:true},
+      {key:'requiredBy',label:'Expected arrival',type:'date',hint:'Optional'},
+      {key:'shipmentType',label:'Shipment size',select:['Full container (FCL)','Shared container (LCL)','Not sure']},
+      {key:'containerSize',label:'Container size',select:sizeChoices,hint:'Optional'},
+      {key:'quantity',label:'How many containers',select:quantityChoices,hint:'Optional'},
+      {key:'origin',label:'Origin country and city',placeholder:'e.g. Shanghai, China',hint:'Optional'},
+      {key:'commodity',label:'What are you importing?',placeholder:'e.g. consumer goods, building materials',hint:'Optional'},
+      {key:'documentsReady',label:'Documents ready',placeholder:'e.g. commercial invoice, packing list, bill of lading',hint:'Optional',wide:true},
+      {key:'deliveryPostcode',label:'Delivery postcode',placeholder:'e.g. 6000',hint:'Optional'}]
+  };
   const types = ['General purpose','High cube','Side opening','Refrigerated','Double door','Dangerous goods storage','Flat rack','Open top','ISO tank','Other'];
   const money = new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'});
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
@@ -364,7 +400,7 @@
 
   const statusPill = value => `<span class="admin-pill">${esc(titleCase(value || 'new'))}</span>`;
   function quoteDetails(details) {
-    const entries = Object.entries(details || {}).filter(([key,value]) => quoteLabels[key] && value);
+    const entries = Object.keys(quoteLabels).filter(key => details?.[key]).map(key => [key,details[key]]);
     return entries.length ? `<dl class="profile-specs">${entries.map(([key,value])=>`<div><dt>${quoteLabels[key]}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : '';
   }
 
@@ -2571,20 +2607,21 @@
       if (data) window.marketDemo.apply(data);
       provider = window.marketDemo.all(group).find(record=>record.id===query.get('provider') && record.live && !record.hidden) || null;
     }
-    const quoteFields = group ? `<div class="market-form-grid">
-      <label>Container size<select name="containerSize"><option value="">Select if known</option>${options(['10 ft','20 ft','40 ft','Other'])}</select></label>
-      <label>Quantity<select name="quantity"><option value="">Select</option>${options([...Array.from({length:10},(_,index)=>String(index+1)),'11 to 25','26 to 50','More than 50'])}</select></label>
-      <label>From <small>Optional</small><input name="origin" maxlength="200" list="au-places" placeholder="Suburb, port or depot"></label>
-      <label>To <small>Optional</small><input name="destination" maxlength="200" list="au-places" placeholder="Suburb, port or depot"></label>${placeList()}
-      <label>Needed by <small>Optional</small><input type="date" name="requiredBy"></label></div>` : '';
+    const quoteField = field => {
+      const optional = field.required ? '' : ' <small>Optional</small>';
+      const wide = field.wide ? ' class="market-field-wide"' : '';
+      if (field.select) return `<label${wide}>${field.label}${optional}<select name="${field.key}"${field.required ? ' required' : ''}><option value="">${field.required ? 'Select' : 'Select if known'}</option>${options(field.select)}</select></label>`;
+      return `<label${wide}>${field.label}${optional}<input name="${field.key}" type="${field.type || 'text'}" maxlength="300"${field.list ? ` list="${field.list}"` : ''}${field.placeholder ? ` placeholder="${esc(field.placeholder)}"` : ''}${field.required ? ' required' : ''}></label>`;
+    };
+    const quoteFields = group ? `<div class="market-form-grid">${quoteSchemas[group].map(quoteField).join('')}</div>${placeList()}` : '';
     const intro = provider ? `<p>Request a quote from <strong>${esc(provider.name)}</strong>.</p>`
       : group ? '<p>You have not chosen a provider. Our team will review your request and pass it to a suitable provider.</p>' : '';
     return signedInPanel() + section(group ? 'Request a Quote' : 'Contact Container Junction',`<form id="market-request">
       <label>Service<select name="channel">${options([channel,...channels.filter(item=>item!==channel)])}</select></label>
-      ${provider ? `<input type="hidden" name="provider" value="${esc(provider.id)}">` : ''}
+      ${provider ? `<input type="hidden" name="provider" value="${esc(provider.id)}" data-name="${esc(provider.name)}">` : ''}
       ${intro}${quoteFields}
       <label>Listing or lot reference <small>Optional</small><input name="reference" maxlength="120" value="${esc(query.get('lot') || '')}"></label>
-      <label>Tell us what you need<textarea name="body" minlength="5" maxlength="2800" rows="5" required></textarea></label>
+      <label>${group ? 'Anything else the provider should know' : 'Tell us what you need'}<textarea name="body" minlength="5" maxlength="2800" rows="5" required></textarea></label>
       ${group ? `<label><input type="checkbox" name="share"> Share my phone number and email with ${provider ? esc(provider.name) : 'the provider who receives this request'}</label>
       <p class="market-note">Leave this unticked to keep your contact details private. Replies stay in your Container Junction account.</p>` : ''}
       <p>Your request is saved in your Container Junction account. Follow replies under Enquiries.</p>
@@ -2735,14 +2772,15 @@
         return;
       }
       const extra = {};
-      for (const key of ['containerSize','quantity','origin','destination','requiredBy']) if (details[key]?.trim()) extra[key] = details[key].trim();
+      for (const field of quoteSchemas[group]) if (details[field.key]?.trim()) extra[field.key] = details[field.key].trim();
       if (reference) extra.notes = 'Reference: ' + reference;
       await unwrap(api.rpc('send_directory_quote',{
         p_group:group,p_provider_id:details.provider || null,p_body:details.body.trim(),
         p_details:Object.keys(extra).length ? extra : null,p_share_contact:form.elements.share?.checked === true
       }));
+      const chosen = form.elements.provider?.dataset.name;
       form.reset();
-      setStatus('Your quote request has been saved. Replies will appear under Enquiries in your account.');
+      setStatus(`Your quote request has been saved and sent to ${chosen || 'the Container Junction team, who will pass it to a suitable provider'}. Replies appear under Enquiries in your account. Your phone and email stay private unless you chose to share them.`);
     });
     root.querySelector('#market-request [name="channel"]')?.addEventListener('change',event=>{
       location.assign('/market/request/?channel=' + encodeURIComponent(event.target.value));

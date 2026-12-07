@@ -13,6 +13,7 @@ if (!sample) {
   document.title = sample.title + ' | Container Junction';
   sampleRoot.innerHTML = `
     <p><a href="${browseUrl}">← Back to ${hire ? 'Hire' : 'Buy Now'} listings</a></p>
+    <p class="sample-notice" role="note"><strong>Sample listing.</strong> This is an example of how a listing looks. It is not a real container, and there is no seller to contact. <a href="${browseUrl}">Browse real listings</a>.</p>
     <div class="sample-listing-grid">
       <div class="sample-listing-photo photo p${sample.image}" role="img" aria-label="Photo of ${sample.title}"></div>
       <article class="sample-listing-panel">

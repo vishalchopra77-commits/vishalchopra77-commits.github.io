@@ -22,6 +22,7 @@ if (!auctionItem) {
   document.title = `${auctionItem.title} Auction | Container Junction`;
   listing.innerHTML = `
   <div class="wrap auction-wrap" id="auction-top">
+    <p class="sample-notice" role="note"><strong>Sample auction.</strong> This lot is an example. It is not a real container, and no bids can be placed. <a href="${auctionList}">Browse auctions</a>.</p>
     <nav class="auction-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="${auctionList}">Auctions</a><span aria-hidden="true">/</span><span>Lot ${auctionLotNumber(auctionItem.id)}</span></nav>
     <header class="auction-header"><div><div class="auction-labels"><span class="tag auction">Auction</span><a class="tag auction-seller-link" href="#auction-seller">${lot.seller.type}</a></div><h1>${auctionItem.title}</h1><p>${auctionItem.city}, ${auctionItem.state} · ${auctionItem.condition} · Lot ${auctionLotNumber(auctionItem.id)}</p></div><a class="outline" href="${auctionList}">Browse Auctions</a></header>
     <div class="auction-grid">

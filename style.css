@@ -420,3 +420,9 @@
 .join-card h3{margin:0}.join-card p{margin:0}.join-card .join-need{margin-top:.5rem}.join-card ul{margin:.25rem 0 1rem 1.1rem;padding:0;flex:1}.join-card li{margin:.2rem 0}.join-card .btn{align-self:flex-start}
 .join-steps{padding-left:1.2rem;display:grid;gap:.5rem}
 .join-hero .lede{color:#33454f;max-width:760px}.join-hero h1{color:#0f2430}
+
+/* Sample and example content is always labelled so nobody mistakes it for a real listing or business. */
+.sample-flag { display:inline-block; margin:0 0 .4rem; padding:2px 8px; border:1px dashed #8a6d1d; border-radius:6px; background:#fff8e1; color:#5c4500; font-size:.78rem; font-weight:700; }
+.sample-badge { display:inline-flex; align-items:center; padding:3px 9px; border:1px dashed #8a6d1d; border-radius:999px; background:#fff8e1; color:#5c4500; font-size:.78rem; font-weight:700; white-space:nowrap; }
+.sample-notice { margin:12px auto; padding:10px 14px; border:1px solid #e0c36a; border-left:4px solid #d69727; border-radius:8px; background:#fff8e1; color:#4a3800; font-size:.95rem; }
+.sample-notice a { color:inherit; font-weight:700; text-decoration:underline; }

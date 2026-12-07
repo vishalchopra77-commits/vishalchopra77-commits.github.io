@@ -171,3 +171,7 @@ fieldset.report-status label.check { display: inline-flex; gap: 6px; align-items
 .market-result-count { margin:4px 0 16px; color:#4a5a66; }
 @media (max-width:600px) { .market-filters label { flex:1 1 100%; } .market-filters .btn { flex:1 1 100%; } }
 .market-actions a.outline[aria-current="page"] { background:#1b2733; color:#fff; border-color:#1b2733; }
+.market-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.85rem; margin:.5rem 0 1rem; }
+.market-form-grid .market-field-wide { grid-column:1 / -1; }
+.market-form-grid small { font-weight:400; color:#4a5a66; }
+@media(max-width:540px) { .market-form-grid { grid-template-columns:1fr; } }

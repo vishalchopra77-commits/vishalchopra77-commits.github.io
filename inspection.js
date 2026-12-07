@@ -17,7 +17,7 @@
       .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('') + (site ? `<div><dt>Website</dt><dd>${site}</dd></div>` : '');
   };
   
-  const badge = provider => (provider.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '') + verifiedBadge(provider);
+  const badge = provider => !provider.live ? '<span class="sample-badge" title="An example profile, not a real business">Example profile</span>' : (provider.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '') + verifiedBadge(provider);
   const pills = values => `<div class="carrier-pills">${values.map(value => `<span>${value}</span>`).join('')}</div>`;
   const averageRating = reviews.reduce((total, review) => total + review.rating, 0) / reviews.length;
   const rating = `<span class="carrier-stars" aria-hidden="true">★★★★★</span> <strong>${averageRating.toFixed(1)}</strong> (${reviews.length} sample reviews)`;
@@ -237,6 +237,7 @@
     profile.innerHTML = `
       <div class="wrap profile-breadcrumb"><a href="${directory}">Container Inspection Directory</a></div>
       <section class="wrap profile-heading"><div class="profile-banner inspection-photo inspection-photo-${provider.photo}" aria-hidden="true"></div>
+      ${provider.live ? '' : `<p class="wrap sample-notice" role="note"><strong>Example profile.</strong> This is not a real business. Requests made on this page are not sent to anyone. <a href="${directory}">Browse providers</a>.</p>`}
       <div class="profile-identity">${logo(provider)}<div><div class="carrier-name-row">${badge(provider)}</div><h1>${provider.name}</h1><p>${provider.coverage}</p>${provider.live?'':`<a href="#reviews" class="profile-review-link">${rating}</a>`}</div><a class="btn profile-primary-quote" href="#direct-quote">Get a Quote</a></div></section>
       <nav class="wrap profile-sections" aria-label="Profile sections">${tabs.map(([id,title]) => `<a href="#${id}">${title}</a>`).join('')}</nav>
       <div class="wrap profile-layout"><div class="profile-content">

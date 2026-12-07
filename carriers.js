@@ -29,7 +29,7 @@ const credentialRows = record => {
   return [['Years trading', record.yearsTrading], ['Licences and accreditations', record.certifications], ['Opening hours', record.hours], ['Languages', record.languages], ['Ports and depots', record.ports]]
     .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('') + (site ? `<div><dt>Website</dt><dd>${site}</dd></div>` : '');
 };
-const featuredBadge = record => (record.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '') + verifiedBadge(record);
+const featuredBadge = record => !record.live ? '<span class="sample-badge" title="An example profile, not a real business">Example profile</span>' : (record.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '') + verifiedBadge(record);
 const carrierCard = carrier => `
 <article class="carrier-card${carrier.featured ? ' is-featured' : ''}">
   <div class="carrier-card-top">
@@ -169,6 +169,7 @@ if (profile) {
     <div class="wrap profile-breadcrumb"><a href="${directoryUrl}">${brokerProfile ? 'Customs Brokers Directory' : 'Container Transport Directory'}</a></div>
     <section class="wrap profile-heading">
       <div class="profile-banner ${photoTheme} photo-${carrier.photo}" aria-hidden="true"></div>
+      ${carrier.live ? '' : `<p class="wrap sample-notice" role="note"><strong>Example profile.</strong> This is not a real business. Requests made on this page are not sent to anyone. <a href="${directoryUrl}">Browse providers</a>.</p>`}
       <div class="profile-identity">
         ${logo(carrier)}<div><div class="carrier-name-row">${featuredBadge(carrier)}</div><h1>${carrier.name}</h1><p>${carrier.town}, ${carrier.state} · ${carrier.companyType}</p><p>${carrier.coverage}</p></div><a class="btn profile-primary-quote" href="#direct-quote">Get a Quote</a>
       </div>
@@ -257,7 +258,7 @@ if (profile) {
             </div></fieldset>
             `}
             <p class="direct-preview-note">Preview only. The form does not send your details to the ${providerName}.</p>
-            <button class="btn" type="submit">Request Quote</button>
+            <button class="btn" type="submit">Preview request (not sent)</button>
             <p id="direct-quote-status" class="direct-confirmation" tabindex="-1" role="status" hidden></p>
           </form>
         </section>
