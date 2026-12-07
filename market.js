@@ -651,7 +651,11 @@
     const deletion = await api.rpc('my_deletion_request');
     const state = deletion.error ? null : deletion.data;
     const unavailable = deletion.error ? '<p class="admin-notice">Data export and account deletion need the latest database update.</p>' : '';
-    return section('Sign-in and password',`<p>Signed in as <strong>${esc(user.email)}</strong>.</p>
+    const current = user.user_metadata?.account_type;
+    const typeSection = section('Account type',`<p>This sets what your member area focuses on. Changing it does not delete anything you have already created.</p>
+      <form id="market-account-type"><label>What do you want to do?<select name="accountType" required>${current ? '' : '<option value="">Choose one</option>'}${Object.entries(accountTypes).map(([key,type])=>`<option value="${key}"${key===current?' selected':''}>${esc(type.label)}</option>`).join('')}</select></label>
+      <button class="btn">Save account type</button></form><p class="admin-sub" data-account-type-next></p>`);
+    return typeSection + section('Sign-in and password',`<p>Signed in as <strong>${esc(user.email)}</strong>.</p>
       <form id="market-password-change"><label>New password<input type="password" name="password" minlength="10" autocomplete="new-password" required></label>
       <label>Confirm new password<input type="password" name="confirm" minlength="10" autocomplete="new-password" required></label>
       <button class="btn">Change password</button></form>
@@ -2587,6 +2591,18 @@
       user = data.user || user;
       if (!(await createMemberProfile(accountTypes[key]))) throw new Error('Could not set up your member area. Please try again.');
       location.assign(accountTypes[key].next);
+    });
+    bind('#market-account-type','submit',async form=>{
+      const key = form.elements.accountType.value;
+      const type = accountTypes[key];
+      if (!type) throw new Error('Choose an account type.');
+      const {data,error} = await api.auth.updateUser({data:{account_type:key}});
+      if (error) throw new Error(friendlyAuthError(error.message));
+      user = data.user || user;
+      if (profile) { await unwrap(api.from('profiles').update({seller_type:type.seller_type}).eq('id',user.id)); profile.seller_type = type.seller_type; }
+      else if (!(await createMemberProfile(type))) throw new Error('Could not set up your member area. Please try again.');
+      form.parentElement.querySelector('[data-account-type-next]').innerHTML = `Next: <a href="${esc(type.next)}">${esc(type.cta)}</a>`;
+      setStatus('Account type saved: '+type.label+'.');
     });
     bind('#market-resend-link','submit',async form=>{
       const email = form.elements.email.value.trim();
