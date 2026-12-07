@@ -1397,7 +1397,67 @@
   const verificationLabels = {abn:'ABN or registration number',business_name:'Registered business name',licence_type:'Licence, accreditation or qualification',licence_number:'Licence or certificate number',licence_expiry:'Expiry date',insurer:'Insurer',policy_type:'Insurance cover',policy_expiry:'Insurance expiry',contact_name:'Contact name',contact_phone:'Contact phone',contact_email:'Contact email',notes:'Notes'};
   const verificationStatus = {submitted:'Submitted, waiting for our team',verified:'Verified',needs_info:'More information needed'};
 
+
+  const dayOnly = value => new Intl.DateTimeFormat('en-AU',{dateStyle:'medium'}).format(new Date(value));
+  const docKinds = {licence:'Licence or certificate',insurance:'Insurance certificate',other:'Other'};
+  const docTypes = {'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+  function expiryNotes(details={}) {
+    const today = new Date(new Date().toISOString().slice(0,10));
+    return [['licence_expiry','Licence or accreditation'],['policy_expiry','Insurance']].map(([key,label])=>{
+      const value = details[key]; if (!value) return '';
+      const days = Math.round((new Date(value)-today)/86400000);
+      if (Number.isNaN(days)) return '';
+      if (days < 0) return `<p class="admin-notice" role="alert"><strong>${label} expired on ${esc(dayOnly(value))}.</strong> Update the expiry date and upload the new document, then resubmit.</p>`;
+      if (days <= 30) return `<p class="admin-notice"><strong>${label} expires in ${days} day${days===1?'':'s'} (${esc(dayOnly(value))}).</strong> Update it before then to keep your Verified badge.</p>`;
+      return '';
+    }).join('');
+  }
+  async function renderVerificationDocs(box,group,id,admin) {
+    const {data} = await api.rpc('list_verification_documents',{p_group:group,p_id:id});
+    const docs = data || [];
+    const items = await Promise.all(docs.map(async doc=>{
+      let link = esc(doc.filename);
+      if (admin) {
+        const signed = await api.storage.from('verification-docs').createSignedUrl(doc.path,300);
+        if (signed.data?.signedUrl) link = `<a href="${esc(signed.data.signedUrl)}" target="_blank" rel="noopener noreferrer">${esc(doc.filename)} ↗</a>`;
+      }
+      return `<li>${link} <span class="admin-sub">${esc(docKinds[doc.kind] || doc.kind)} · ${esc(date(doc.created_at))}</span>${admin?'':` <button type="button" class="outline" data-doc-remove="${esc(doc.id)}">Remove</button>`}</li>`;
+    }));
+    const upload = admin ? '' : `<form data-doc-form class="market-fields"><label>Document type<select name="kind">${Object.entries(docKinds).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
+      <label>File <small>PDF, JPEG, PNG or WebP, up to 8 MB</small><input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required></label>
+      <div class="market-actions"><button class="outline">Upload document</button></div></form>`;
+    box.innerHTML = `<h4>Documents</h4>${items.length?`<ul class="verification-docs">${items.join('')}</ul>`:`<p class="admin-sub">${admin?'No documents uploaded.':'No documents uploaded yet. Add a copy of your licence and insurance certificate to speed up checking.'}</p>`}${upload}<p class="admin-sub" data-doc-message role="status"></p>`;
+    const message = box.querySelector('[data-doc-message]');
+    for (const button of box.querySelectorAll('[data-doc-remove]')) button.addEventListener('click',async ()=>{
+      button.disabled = true;
+      try { await unwrap(api.rpc('remove_verification_document',{p_id:button.dataset.docRemove})); await renderVerificationDocs(box,group,id,admin); }
+      catch (error) { button.disabled = false; message.textContent = error.message || 'Could not remove.'; }
+    });
+    box.querySelector('[data-doc-form]')?.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const form = event.currentTarget, file = form.file.files[0], button = form.querySelector('button');
+      const ext = docTypes[file?.type];
+      if (!file || !ext) { message.textContent = 'Choose a PDF, JPEG, PNG or WebP file.'; return; }
+      if (file.size > 8*1024*1024) { message.textContent = 'That file is over 8 MB.'; return; }
+      button.disabled = true; message.textContent = 'Uploading…';
+      try {
+        const session = (await api.auth.getSession()).data.session;
+        const path = `${session.user.id}/${group}/${id}/${crypto.randomUUID()}.${ext}`;
+        await unwrap(api.storage.from('verification-docs').upload(path,file,{contentType:file.type}));
+        await unwrap(api.rpc('add_verification_document',{p_group:group,p_id:id,p_kind:form.kind.value,p_path:path,p_filename:file.name.replace(/[^\w .()-]/g,'').slice(0,120) || 'document'}));
+        await renderVerificationDocs(box,group,id,admin);
+      } catch (error) { button.disabled = false; message.textContent = error.message || 'Could not upload.'; }
+    });
+  }
+  async function expiringList() {
+    const {data,error} = await api.rpc('admin_verification_expiries',{p_days:30});
+    if (error || !data) return '';
+    return section(`Verification expiring soon · ${data.length}`,adminTable(['Provider','Document','Expires','Days left','Owner'],data.map(row=>[
+      `<a href="${recordEditHref('/admin/','demo',row.record_id,row.group_name)}">${esc(row.label || row.record_id)}</a>`,esc(row.kind),esc(dayOnly(row.expires)),esc(row.days_left<0?'Expired':row.days_left),esc(row.owner_email || '')]),'Nothing expires in the next 30 days.'));
+  }
+
   async function loadVerificationPanels() {
+    if (root.querySelector('[data-verification-panel]')) await api.rpc('refresh_verification_status');
     for (const panel of root.querySelectorAll('[data-verification-panel]')) {
       const group = panel.dataset.group, id = panel.dataset.id, admin = panel.dataset.admin === 'true';
       const {data} = await api.rpc('my_provider_verification',{p_group:group,p_id:id});
@@ -1405,9 +1465,9 @@
       const head = state ? `<p><span class="admin-pill" data-listing-status="${state==='verified'?'published':'pending'}">${esc(verificationStatus[state])}</span>${data.note?` <span class="admin-sub">${esc(data.note)}</span>`:''}</p>` : `<p class="admin-sub">${admin?'The owner has not submitted verification details.':'You have not submitted verification details yet.'}</p>`;
       if (admin) {
         const rows = Object.entries(data?.details || {}).map(([key,value])=>`<div><dt>${esc(verificationLabels[key] || titleCase(key))}</dt><dd>${esc(value)}</dd></div>`).join('');
-        panel.innerHTML = head + (rows ? `<dl class="profile-specs">${rows}</dl>
+        panel.innerHTML = head + expiryNotes(data?.details) + (rows ? `<dl class="profile-specs">${rows}</dl>
           <label>Note to the provider <small>Required when asking for more information</small><input type="text" maxlength="500" data-verification-note></label>
-          <div class="market-actions"><button type="button" class="btn" data-verify-action="verify">Mark as verified</button><button type="button" class="outline" data-verify-action="needs_info">Ask for more information</button>${state==='verified'?'<button type="button" class="outline" data-verify-action="revoke">Remove Verified</button>':''}</div>` : '');
+          <div class="market-actions"><button type="button" class="btn" data-verify-action="verify">Mark as verified</button><button type="button" class="outline" data-verify-action="needs_info">Ask for more information</button>${state==='verified'?'<button type="button" class="outline" data-verify-action="revoke">Remove Verified</button>':''}</div>` : '') + '<div data-verification-docs></div>';
         for (const button of panel.querySelectorAll('[data-verify-action]')) button.addEventListener('click',async ()=>{
           const note = panel.querySelector('[data-verification-note]').value.trim();
           if (button.dataset.verifyAction==='needs_info' && !note) { setStatus('Say what is missing.',true); return; }
@@ -1416,7 +1476,7 @@
           catch (error) { button.disabled = false; setStatus(error.message || 'Could not update.',true); }
         });
       } else {
-        panel.innerHTML = head + `<form data-verification-form>${verificationFields(group,data?.details || {})}<div class="market-actions"><button class="btn">${state?'Update and resubmit':'Submit for verification'}</button></div>${state==='verified'?'<p class="admin-sub">Changing these details removes the Verified badge until our team checks them again.</p>':''}</form>`;
+        panel.innerHTML = head + expiryNotes(data?.details) + `<form data-verification-form>${verificationFields(group,data?.details || {})}<div class="market-actions"><button class="btn">${state?'Update and resubmit':'Submit for verification'}</button></div>${state==='verified'?'<p class="admin-sub">Changing these details removes the Verified badge until our team checks them again.</p>':''}</form><div data-verification-docs></div>`;
         panel.querySelector('[data-verification-form]').addEventListener('submit',async event=>{
           event.preventDefault();
           const form = event.currentTarget; const button = form.querySelector('button'); button.disabled = true;
@@ -1424,6 +1484,8 @@
           catch (error) { button.disabled = false; setStatus(error.message || 'Could not save your details.',true); }
         });
       }
+      const docsBox = panel.querySelector('[data-verification-docs]');
+      if (docsBox && (state || !admin)) renderVerificationDocs(docsBox,group,id,admin);
     }
   }
 
@@ -2162,7 +2224,7 @@
         selected.sellerOptions = profileResult.data || [];
       }
       content = editId ? (selected && !error && !legacy ? catalogueEditor(selected,group) : section('Record unavailable','<p>This record could not be opened.</p>'))
-        : creation || (listing ? '' : `<nav class="admin-period admin-tabs" aria-label="Directory groups">${tabs}</nav>${strip}${!editId && !query.has('new') ? await verificationQueue() : ''}`) +
+        : creation || (listing ? '' : `<nav class="admin-period admin-tabs" aria-label="Directory groups">${tabs}</nav>${strip}${!editId && !query.has('new') ? await verificationQueue() + await expiringList() : ''}`) +
         (error ? '<p class="admin-notice">The catalogue could not connect to the database.</p>' : legacy && !listing ? '<p class="admin-notice">Adding profiles requires the directory listing migration.</p>' : '') +
         `<form class="admin-search workspace-filter admin-filter-compact" action="/admin/">
           <input type="hidden" name="view" value="directory"><input type="hidden" name="group" value="${group}"><input type="hidden" name="layout" value="${adminLayout}">

@@ -5,6 +5,13 @@
   if (!config?.supabaseUrl || !config.publishableKey) return;
   // Star ratings on cards (listing and directory lists): finds cards by their links, asks for the average of approved reviews, shows it only when there is one.
   const cardKinds = [['listing', /^\/market\/listing\/\?id=([0-9a-f-]{36})/i], ['carriers', /profile\/\?carrier=([A-Za-z0-9_-]{1,80})/], ['brokers', /profile\/\?broker=([A-Za-z0-9_-]{1,80})/], ['inspectors', /profile\/\?inspector=([A-Za-z0-9_-]{1,80})/]];
+  // Lapse expired provider verifications (idempotent; at most once an hour per browser). pg_cron is not enabled, so pages do this.
+  try {
+    if (Date.now() - Number(localStorage.getItem('cj-verif-refresh') || 0) > 3600000) {
+      localStorage.setItem('cj-verif-refresh', String(Date.now()));
+      fetch(config.supabaseUrl + '/rest/v1/rpc/refresh_verification_status', {method: 'POST', headers: {apikey: config.publishableKey, authorization: 'Bearer ' + config.publishableKey, 'content-type': 'application/json'}, body: '{}'}).catch(() => {});
+    }
+  } catch {}
   let cardTimer = 0;
   const scanCards = async () => {
     const wanted = new Map();
