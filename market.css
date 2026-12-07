@@ -151,3 +151,5 @@ fieldset.report-status label.check { display: inline-flex; gap: 6px; align-items
 .portfolio-report .admin-filter-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 12px; align-items: end; margin: 1rem 0; }
 .portfolio-report .admin-filter-bar fieldset { grid-column: 1 / -1; }
 .portfolio-report .admin-filter-bar label, .portfolio-report .admin-filter-bar select, .portfolio-report .admin-filter-bar input:not([type=checkbox]) { min-width: 0; max-width: 100%; }
+.market-confirm-lead { font-size: 1.05rem; margin-block: 0 .75rem; overflow-wrap: anywhere; }
+.market-confirm-steps { margin: 0 0 1rem; padding-left: 1.25rem; display: grid; gap: .35rem; }

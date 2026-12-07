@@ -171,12 +171,41 @@
   const verificationUrl = new URL('/account/',location.origin).href;
   const recoveryUrl = new URL('/account/?mode=reset',location.origin).href;
 
+  // Sign-up account types. The choice is saved with the account and used after email confirmation to set up the member area.
+  const accountTypes = {
+    buyer:{label:'Buy containers',seller_type:'Private Seller',next:'/market/',welcome:'Welcome to Container Junction. Browse containers, save favourites and send enquiries from here.'},
+    seller:{label:'Sell or hire out containers',seller_type:'Private Seller',next:'/submit-listing/',welcome:'Welcome to Container Junction. Your member area is ready. Add your first listing.'},
+    broker:{label:'Customs broker',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=brokers',welcome:'Welcome to Container Junction. Your member area is ready. Create your customs broker profile.'},
+    carrier:{label:'Transport provider',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=carriers',welcome:'Welcome to Container Junction. Your member area is ready. Create your transport profile.'},
+    inspector:{label:'Container inspector',seller_type:'Business Seller',next:'/account/?view=directory&new=1&group=inspectors',welcome:'Welcome to Container Junction. Your member area is ready. Create your inspector profile.'}
+  };
+  function confirmationCard(email) {
+    return `<div class="market-auth-card">${section('Check your email',`
+      <p class="market-confirm-lead">We sent a confirmation link to <strong>${esc(email)}</strong>.</p>
+      <ol class="market-confirm-steps"><li>Open the email from Container Junction.</li><li>Select the confirmation link in it.</li><li>You return here signed in, and we set up your member area for you.</li></ol>
+      <p class="market-auth-hint">Not there after a few minutes? Check your spam or junk folder.</p>
+      <div class="market-actions"><button type="button" class="outline" data-resend>Resend the email</button><a class="outline" href="${esc(accountUrl('signup'))}">Use a different email</a></div>`)}</div>`;
+  }
+  // First visit after confirmation: create the profile and send the person to the right starting point.
+  async function onboardNewMember() {
+    const meta = user?.user_metadata || {};
+    const type = accountTypes[meta.account_type];
+    if (!user || profile || !type) return false;
+    const name = (meta.name || user.email.split('@')[0]).slice(0,120).trim() || 'Member';
+    const {error} = await api.from('profiles').upsert({id:user.id,display_name:name,seller_type:type.seller_type,country:'AU'});
+    if (error) return false;
+    try { sessionStorage.setItem('cj-flash',type.welcome); } catch { /* storage unavailable */ }
+    location.replace(type.next);
+    return true;
+  }
+
   function signIn() {
     const title = signup ? 'Create your account' : forgotPassword ? 'Reset your password' : page === 'admin' ? 'Sign in to Marketplace Admin' : 'Sign in';
     const names = signup ? `<div class="market-fields">
       <label>First name<input name="firstName" autocomplete="given-name" maxlength="60" required></label>
       <label>Last name<input name="lastName" autocomplete="family-name" maxlength="60" required></label>
-    </div>` : '';
+    </div>
+    <label>What do you want to do?<select name="accountType" required><option value="">Choose one</option>${Object.entries(accountTypes).map(([key,type])=>`<option value="${key}"${key===query.get('type')?' selected':''}>${esc(type.label)}</option>`).join('')}</select></label>` : '';
     const password = forgotPassword ? '' : `<label>Password<input type="password" name="password"
       autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8"' : ''} required></label>`;
     const buttonLabel = signup ? 'Create Account' : forgotPassword ? 'Send Reset Link' : 'Sign In';
@@ -2430,6 +2459,7 @@
       return;
     }
     profile = user ? await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle()) : null;
+    if (page === 'account' && !resetRequested && await onboardNewMember()) return;
     const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage,report:reportPage};
     root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && ['account','submit','admin','request','report'].includes(page) ? signIn() : await choices[page]();
     if (window.matchMedia('(max-width: 900px)').matches) root.querySelector('.workspace-menu')?.removeAttribute('open');
@@ -2476,12 +2506,22 @@
         const first_name = form.elements.firstName.value.trim();
         const last_name = form.elements.lastName.value.trim();
         if (!first_name || !last_name) throw new Error('Enter your first and last name.');
+        const account_type = form.elements.accountType.value;
+        if (!accountTypes[account_type]) throw new Error('Choose what you want to do on Container Junction.');
         const result = await unwrap(api.auth.signUp({email,password,options:{
           emailRedirectTo:verificationUrl,
-          data:{first_name,last_name,name:first_name + ' ' + last_name}
+          data:{first_name,last_name,name:first_name + ' ' + last_name,account_type}
         }}));
         if (!result.session) {
-          setStatus('Check your email to confirm your account. If you already have an account, sign in or reset your password.');
+          root.innerHTML = confirmationCard(email);
+          root.querySelector('h1,h2')?.focus?.();
+          const resend = root.querySelector('[data-resend]');
+          resend.addEventListener('click',async ()=>{
+            resend.disabled = true;
+            const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl}});
+            setStatus(error ? 'We could not resend the email just now. Please wait a minute and try again.' : 'We sent the email again.',Boolean(error));
+            setTimeout(()=>{ resend.disabled = false; },30000);
+          });
           return;
         }
       } else {
