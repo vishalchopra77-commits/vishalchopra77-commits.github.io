@@ -9,7 +9,15 @@
   const reviews = window.marketDemo.inspectorReviews;
   const profileLink = provider => directory + 'profile/?inspector=' + provider.id;
   const logo = provider => `<span class="carrier-logo ${provider.color}" aria-hidden="true"><i></i>${provider.mark}</span>`;
-  const badge = provider => provider.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '';
+  const verifiedBadge = record => record.verified ? '<span class="verified-provider-badge" title="Business details checked by our team"><span aria-hidden="true">✓</span>Verified</span>' : '';
+  const credentialRows = record => {
+    const esc = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    const site = /^https?:\/\/[^\s"'<>]+$/i.test(record.website || '') ? `<a href="${esc(record.website)}" rel="nofollow noopener" target="_blank">${esc(record.website.replace(/^https?:\/\//i, ''))}</a>` : '';
+    return [['Years trading', record.yearsTrading], ['Licences and accreditations', record.certifications], ['Opening hours', record.hours], ['Languages', record.languages], ['Ports and depots', record.ports]]
+      .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('') + (site ? `<div><dt>Website</dt><dd>${site}</dd></div>` : '');
+  };
+  
+  const badge = provider => (provider.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '') + verifiedBadge(provider);
   const pills = values => `<div class="carrier-pills">${values.map(value => `<span>${value}</span>`).join('')}</div>`;
   const averageRating = reviews.reduce((total, review) => total + review.rating, 0) / reviews.length;
   const rating = `<span class="carrier-stars" aria-hidden="true">★★★★★</span> <strong>${averageRating.toFixed(1)}</strong> (${reviews.length} sample reviews)`;
@@ -233,7 +241,7 @@
       <nav class="wrap profile-sections" aria-label="Profile sections">${tabs.map(([id,title]) => `<a href="#${id}">${title}</a>`).join('')}</nav>
       <div class="wrap profile-layout"><div class="profile-content">
       <section aria-labelledby="overview">${heading('overview','Overview')}<div class="profile-about"><h3>About ${provider.name}</h3><p>${provider.content?.description || `This inspection business serves ${provider.coverage}.`}</p><p>For pre-purchase work, ask for the exact container number, dated photos, visible defects and anything the inspector could not access. For a hire handover, specify whether you need an on-hire report, off-hire report or both.</p></div>
-      <dl class="profile-specs"><div><dt>Inspection services</dt><dd>${provider.services.join(', ')}</dd></div><div><dt>Container types</dt><dd>${provider.equipment.join(', ')}</dd></div><div><dt>Attendance</dt><dd>${provider.attendance.join(', ')}</dd></div><div><dt>Pricing</dt><dd>Request an itemised quote covering the visit, report and any depot handling charges.</dd></div></dl></section>
+      <dl class="profile-specs"><div><dt>Inspection services</dt><dd>${provider.services.join(', ')}</dd></div><div><dt>Container types</dt><dd>${provider.equipment.join(', ')}</dd></div><div><dt>Attendance</dt><dd>${provider.attendance.join(', ')}</dd></div>${credentialRows(provider)}<div><dt>Pricing</dt><dd>Request an itemised quote covering the visit, report and any depot handling charges.</dd></div></dl></section>
       <section aria-labelledby="gallery"${photos.length?'':' hidden'}>${heading('gallery','Inspection gallery')}<p>Photos of container areas covered in a condition report.</p>
       <div class="profile-gallery"><div class="profile-gallery-stage"><div class="gallery-main inspection-photo" role="img"></div><div class="gallery-controls"><button class="outline" type="button" data-photo-step="-1">Previous</button><p aria-live="polite" data-caption></p><button class="outline" type="button" data-photo-step="1">Next</button></div></div>
       <div class="gallery-thumbs">${photos.map((photo,index) => `<button type="button" class="inspection-photo" data-photo="${index}" aria-label="${photo.label || 'Photo '+(index+1)}" aria-pressed="false"></button>`).join('')}</div></div></section>

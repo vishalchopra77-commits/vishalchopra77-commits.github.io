@@ -413,3 +413,10 @@
 .cj-region.cj-region-footer .cj-region-panel { top: auto; bottom: calc(100% + .4rem); color: #1b2a36; }
 @media (max-width: 640px) { .cj-region.cj-region-footer .cj-region-panel { left: 0; right: auto; } }
 .results .section-head-actions { align-items: flex-end; }
+
+.join-hero{padding:3rem 0 1.5rem}.join-hero h1{margin:.25rem 0 .75rem}.join-section{padding:1.5rem 0}.join-section h2{margin:0 0 .35rem}
+.join-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;margin-top:1rem}
+.join-card{display:flex;flex-direction:column;gap:.4rem;background:#fff;border:1px solid #d9e3e8;border-radius:12px;padding:1.2rem}
+.join-card h3{margin:0}.join-card p{margin:0}.join-card .join-need{margin-top:.5rem}.join-card ul{margin:.25rem 0 1rem 1.1rem;padding:0;flex:1}.join-card li{margin:.2rem 0}.join-card .btn{align-self:flex-start}
+.join-steps{padding-left:1.2rem;display:grid;gap:.5rem}
+.join-hero .lede{color:#33454f;max-width:760px}.join-hero h1{color:#0f2430}

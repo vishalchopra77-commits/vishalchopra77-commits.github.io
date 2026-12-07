@@ -436,6 +436,7 @@ const brokers = [
           ...Object.fromEntries(['town','state','companyType','origins','destinations','route','fleet'].filter(key=>content[key]).map(key=>[key,key==='fleet'?Number(content[key]):content[key]])),
           ...Object.fromEntries(['services','equipment','shipments','freight','sizes','commodities','attendance'].filter(key=>content[key]).map(key=>[key,content[key].startsWith('[')?JSON.parse(content[key]):content[key].split(',').map(value=>value.trim()).filter(Boolean)]))
         } : {}),
+        ...(group !== 'listings' ? {verified: change.provider_details?.verified === true, ...Object.fromEntries(['yearsTrading','certifications','hours','languages','website','ports'].filter(key=>content[key]).map(key=>[key,content[key]]))} : {}),
         hidden: change.hidden,
         pendingReview: change.provider_details?.pending_review === true,
         ...(change.label !== null ? group === 'listings' ? {title: change.label} : {name: change.label} : {}),

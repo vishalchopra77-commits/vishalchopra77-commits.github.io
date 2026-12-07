@@ -296,6 +296,15 @@
 
   // Super admin inbox: Contact Us messages, signed-in contact enquiries and directory requests waiting for triage.
   const stars = n => `<span class="review-stars" role="img" aria-label="${Number(n)} out of 5 stars">${'★'.repeat(Number(n))}${'☆'.repeat(5-Number(n))}</span>`;
+  async function verificationQueue() {
+    const {data,error} = await api.rpc('admin_provider_verifications',{p_status:'submitted'});
+    if (error) return '';
+    const names = {brokers:'Customs broker',carriers:'Transport provider',inspectors:'Container inspector'};
+    return section(`Verification requests · ${data.length}`,adminTable(['Provider','Type','Owner','Submitted','Action'],data.map(row=>[
+      esc(row.label || row.record_id),esc(names[row.group_name] || row.group_name),esc(row.owner_email || ''),esc(date(row.submitted_at)),
+      `<a href="${recordEditHref('/admin/','demo',row.record_id,row.group_name)}">Review</a>`]),'No verification requests are waiting.'));
+  }
+
   async function adminReviewsPanel() {
     const tabs = [['pending','Pending'],['reported','Reported'],['published','Published'],['rejected','Rejected or removed']];
     const tab = tabs.some(([key])=>key===query.get('tab')) ? query.get('tab') : 'pending';
@@ -975,7 +984,8 @@
   function enhanceDirectoryForm(form) {
     const sections = [...form.querySelectorAll(':scope > details')];
     const titleOf = section => section.querySelector('summary')?.textContent.trim().replace(/ [0-9]+ selected$/,'') || '';
-    const stepDefs = [['Provider and location',['Business and location']],['Services and coverage',['Coverage and services','Transport routes and fleet','Trade lanes']],['About and jobs',['Provider overview','Jobs and enquiries']],['Photos and send',['Profile gallery','Visibility']]];
+    const allSteps = [['Provider and location',['Business and location']],['Services and coverage',['Coverage and services','Transport routes and fleet','Trade lanes']],['About and credentials',['Credentials and trust','Provider overview','Jobs and enquiries']],['Verify your business',['Verification (private)']],['Photos and send',['Profile gallery','Visibility']]];
+    const stepDefs = allSteps.filter(([,titles])=>sections.some(section=>titles.includes(titleOf(section))));
     const stepOf = section => { const index = stepDefs.findIndex(([,titles])=>titles.includes(titleOf(section))); return index<0 ? 0 : index; };
     const last = stepDefs.length-1;
     let step = 0;
@@ -1346,6 +1356,77 @@
     brokers: {companyType:'Provider type', services:'Broker services', commodities:'Commodity specialisations'}
   };
 
+  const credentialCopy = {
+    brokers:{certs:'Licences and memberships',hint:'e.g. Corporate customs broker licence; CBFCA member'},
+    carriers:{certs:'Accreditations and memberships',hint:'e.g. NHVAS Maintenance accreditation; state trucking association member'},
+    inspectors:{certs:'Qualifications and standards',hint:'e.g. IICL-trained inspector; CSC and ACEP examiner'}
+  };
+  function directoryCredentials(record,group) {
+    const stored = record.content || {};
+    const copy = credentialCopy[group];
+    const field = (key,label,type='text',extra='') => `<label>${label}<input name="${key}" type="${type}" maxlength="${type==='url'?200:300}" ${extra} data-content-field${Object.hasOwn(stored,key)?'':' data-inherited'} value="${esc(record[key] ?? '')}"></label>`;
+    return editorAccordion('Credentials and trust',`<p class="admin-sub">Shown on your public profile. Customers check these before they get in touch.</p><div class="market-fields">
+      ${field('yearsTrading','Years trading','number','min="0" max="200"')}
+      ${field('certifications',copy.certs,'text',`placeholder="${esc(copy.hint)}"`)}
+      ${field('hours','Opening hours','text','placeholder="e.g. Mon to Fri 7am to 5pm AWST"')}
+      ${field('languages','Languages spoken','text','placeholder="e.g. English, Mandarin"')}
+      ${field('ports','Ports and depots served','text','placeholder="e.g. Fremantle, Port Botany"')}
+      ${field('website','Website','url','placeholder="https://"')}</div>`);
+  }
+
+  const verificationCopy = {
+    brokers:{licence:'Licence type',types:['Corporate customs broker licence','Sole trader customs broker licence','Nominee customs broker (employed by a licensed brokerage)','Overseas licence or registration'],number:'Customs broker licence number',expiry:'Licence expiry date',policies:['Professional indemnity'],
+      help:'In Australia a customs broker must hold a licence from the Australian Border Force and keep professional indemnity insurance. Licences are renewed on a three-year cycle. Outside Australia, give your local licence.'},
+    carriers:{licence:'Accreditation',types:['NHVAS Maintenance Management accreditation','NHVAS Mass Management accreditation','Heavy vehicle operator without accreditation','Overseas operator licence'],number:'Accreditation or operator number',expiry:'Accreditation expiry date',policies:['Goods in transit','Public liability','Goods in transit and public liability'],
+      help:'Everyone in the transport chain shares responsibility for vehicle and load safety. Tell us about any heavy vehicle accreditation and the cover you hold for goods in transit and public liability.'},
+    inspectors:{licence:'Qualification or standard',types:['IICL-trained inspector','CSC and ACEP examiner','Marine or cargo surveyor','Other recognised qualification'],number:'Certificate or membership number',expiry:'Certificate expiry date',policies:['Professional indemnity','Public liability','Professional indemnity and public liability'],
+      help:'There is usually no single national licence for container inspectors, so tell us the training or standard you inspect to, plus your insurance. We may ask for evidence.'}
+  };
+  function verificationFields(group,d={}) {
+    const c = verificationCopy[group];
+    const f = (key,label,type='text',extra='') => `<label>${label}<input name="${key}" type="${type}" maxlength="300" ${extra} data-verification-field value="${esc(d[key] || '')}"></label>`;
+    const sel = (key,label,values) => `<label>${label}<select name="${key}" data-verification-field><option value="">Choose</option>${values.map(value=>`<option${value===d[key]?' selected':''}>${esc(value)}</option>`).join('')}</select></label>`;
+    return `<p class="admin-notice">${esc(c.help)}</p><p class="admin-sub"><strong>Private.</strong> Only our verification team sees these details. They are never shown on the website. A Verified badge appears on your profile once our team has checked them.</p>
+      <div class="market-fields">${f('business_name','Registered business name')}${f('abn','ABN or business registration number','text','required')}
+      ${sel('licence_type',c.licence,c.types)}${f('licence_number',c.number)}${f('licence_expiry',c.expiry,'date')}
+      ${f('insurer','Insurer')}${sel('policy_type','Insurance cover',c.policies)}${f('policy_expiry','Insurance expiry date','date')}
+      ${f('contact_name','Verification contact name','text','required')}${f('contact_phone','Contact phone','tel')}${f('contact_email','Contact email','email','required')}
+      <label>Anything else we should know<textarea name="notes" rows="3" maxlength="300" data-verification-field>${esc(d.notes || '')}</textarea></label></div>`;
+  }
+  const collectVerification = container => Object.fromEntries([...container.querySelectorAll('[data-verification-field]')].map(field=>[field.name,field.value.trim()]).filter(([,value])=>value));
+  const verificationLabels = {abn:'ABN or registration number',business_name:'Registered business name',licence_type:'Licence, accreditation or qualification',licence_number:'Licence or certificate number',licence_expiry:'Expiry date',insurer:'Insurer',policy_type:'Insurance cover',policy_expiry:'Insurance expiry',contact_name:'Contact name',contact_phone:'Contact phone',contact_email:'Contact email',notes:'Notes'};
+  const verificationStatus = {submitted:'Submitted, waiting for our team',verified:'Verified',needs_info:'More information needed'};
+
+  async function loadVerificationPanels() {
+    for (const panel of root.querySelectorAll('[data-verification-panel]')) {
+      const group = panel.dataset.group, id = panel.dataset.id, admin = panel.dataset.admin === 'true';
+      const {data} = await api.rpc('my_provider_verification',{p_group:group,p_id:id});
+      const state = data?.status;
+      const head = state ? `<p><span class="admin-pill" data-listing-status="${state==='verified'?'published':'pending'}">${esc(verificationStatus[state])}</span>${data.note?` <span class="admin-sub">${esc(data.note)}</span>`:''}</p>` : `<p class="admin-sub">${admin?'The owner has not submitted verification details.':'You have not submitted verification details yet.'}</p>`;
+      if (admin) {
+        const rows = Object.entries(data?.details || {}).map(([key,value])=>`<div><dt>${esc(verificationLabels[key] || titleCase(key))}</dt><dd>${esc(value)}</dd></div>`).join('');
+        panel.innerHTML = head + (rows ? `<dl class="profile-specs">${rows}</dl>
+          <label>Note to the provider <small>Required when asking for more information</small><input type="text" maxlength="500" data-verification-note></label>
+          <div class="market-actions"><button type="button" class="btn" data-verify-action="verify">Mark as verified</button><button type="button" class="outline" data-verify-action="needs_info">Ask for more information</button>${state==='verified'?'<button type="button" class="outline" data-verify-action="revoke">Remove Verified</button>':''}</div>` : '');
+        for (const button of panel.querySelectorAll('[data-verify-action]')) button.addEventListener('click',async ()=>{
+          const note = panel.querySelector('[data-verification-note]').value.trim();
+          if (button.dataset.verifyAction==='needs_info' && !note) { setStatus('Say what is missing.',true); return; }
+          button.disabled = true;
+          try { await unwrap(api.rpc('admin_review_provider_verification',{p_group:group,p_id:id,p_action:button.dataset.verifyAction,p_note:note||null})); await start(); setStatus('Verification updated.'); }
+          catch (error) { button.disabled = false; setStatus(error.message || 'Could not update.',true); }
+        });
+      } else {
+        panel.innerHTML = head + `<form data-verification-form>${verificationFields(group,data?.details || {})}<div class="market-actions"><button class="btn">${state?'Update and resubmit':'Submit for verification'}</button></div>${state==='verified'?'<p class="admin-sub">Changing these details removes the Verified badge until our team checks them again.</p>':''}</form>`;
+        panel.querySelector('[data-verification-form]').addEventListener('submit',async event=>{
+          event.preventDefault();
+          const form = event.currentTarget; const button = form.querySelector('button'); button.disabled = true;
+          try { await unwrap(api.rpc('submit_provider_verification',{p_group:group,p_id:id,p_details:collectVerification(form)})); await start(); setStatus('Thank you. Our team will check your details, usually within 1 business day.'); }
+          catch (error) { button.disabled = false; setStatus(error.message || 'Could not save your details.',true); }
+        });
+      }
+    }
+  }
+
   function directoryFields(record,group,creating=false) {
     const peers = window.marketDemo.all(group);
     const fields = directoryChoices[group];
@@ -1370,7 +1451,7 @@
         </label>
         <fieldset class="spec-checks" data-coverage-picks><legend>Quick pick for the service area <small>Tick to fill the field above</small></legend>${coverageChoices(record.country)}</fieldset>
         ${choices}</div>`) +
-      (group==='brokers'?editorAccordion('Trade lanes',`<div class="market-fields">${input('route','Example trade lane')}</div>`):group==='carriers'?editorAccordion('Transport routes and fleet',`<div class="market-fields">${input('origins','Pickup areas')}${input('destinations','Delivery areas')}${input('route','Example route')}${input('fleet','Fleet size','number')}</div>`):'');
+      (group==='brokers'?editorAccordion('Trade lanes',`<div class="market-fields">${input('route','Example trade lane')}</div>`):group==='carriers'?editorAccordion('Transport routes and fleet',`<div class="market-fields">${input('origins','Pickup areas')}${input('destinations','Delivery areas')}${input('route','Example route')}${input('fleet','Fleet size','number')}</div>`):'') + directoryCredentials(record,group);
   }
 
   const listingPhotos = row => row.gallery || (row.photo_path ? [{path:row.photo_path,label:'Cover photo'}] : []);
@@ -1524,7 +1605,7 @@
         ${settings}${catalogueContentFields(record,group)}${listing?storefrontFacts(record,group):directoryFields(record,group)+photoEditor(window.marketDemo.directoryGallery(group,record),group)+storefrontFacts(record,group)}
         <div class="record-editor-actions"><button class="btn">${member?'Submit for Review':'Save All Changes'}</button>${!member&&!listing&&record.hidden?'<button class="outline" value="publish">Publish Profile</button>':''}
         ${member?`<span>${record.hidden?'The profile is hidden until an admin approves it.':'Your published profile stays live while an admin reviews your changes.'}</span>`:''}</div>
-      </form>${access}</div>`;
+      </form>${listing?'':editorAccordion('Verification'+(member?' (private)':''),`<div data-verification-panel data-group="${esc(group)}" data-id="${esc(record.id)}" data-admin="${member?'false':'true'}"><p class="admin-sub">Loading…</p></div>`,false)}${access}</div>`;
   }
 
   const specSelect = (name,label,values,current) => `<label>${label}<select name="spec_${name}"><option value="">Select</option>${[...new Set([...values,current].filter(Boolean))].map(value=>
@@ -1665,6 +1746,7 @@
       ${directoryFields(record,group,true)}
       ${catalogueContentFields(record,group)}
       ${photoEditor([],group)}
+      ${member?editorAccordion('Verification (private)',verificationFields(group),false):''}
       ${member?'':editorAccordion('Visibility','<label class="record-editor-check"><input type="checkbox" name="featured"> Feature this provider</label>')}
       <div class="record-editor-actions">${member?'<button class="btn">Send for Review</button>':'<button class="outline" value="hidden">Save Hidden</button><button class="btn" value="publish">Publish Profile</button>'}</div>
       </form></div>`;
@@ -1928,7 +2010,7 @@
             <div><dt>Visible featured</dt><dd>${visible.filter(record=>record.featured).length}</dd></div>
             <div><dt>Enquiries</dt><dd>${report ? report.channels[label] || 0 : '—'}</dd></div></dl>
             <div class="market-actions"><a class="outline" href="${adminHref('demo','&group='+group)}">Manage Profiles</a><a href="${url}">View Directory ↗</a></div></section>`;
-        }).join('')}</div>`;
+        }).join('')}</div>` + await verificationQueue();
       } else {
         const types = report ? modes.map(mode=>[mode,(report.listing_types[mode] || 0) + window.marketDemo.visible('listings').filter(record=>record.mode===mode).length]) : [];
         const enquiryRows = report ? ['Seller',...channels].map(channel=>[channel,report.channels[channel] || 0]) : [];
@@ -2080,7 +2162,7 @@
         selected.sellerOptions = profileResult.data || [];
       }
       content = editId ? (selected && !error && !legacy ? catalogueEditor(selected,group) : section('Record unavailable','<p>This record could not be opened.</p>'))
-        : creation || (listing ? '' : `<nav class="admin-period admin-tabs" aria-label="Directory groups">${tabs}</nav>${strip}`) +
+        : creation || (listing ? '' : `<nav class="admin-period admin-tabs" aria-label="Directory groups">${tabs}</nav>${strip}${!editId && !query.has('new') ? await verificationQueue() : ''}`) +
         (error ? '<p class="admin-notice">The catalogue could not connect to the database.</p>' : legacy && !listing ? '<p class="admin-notice">Adding profiles requires the directory listing migration.</p>' : '') +
         `<form class="admin-search workspace-filter admin-filter-compact" action="/admin/">
           <input type="hidden" name="view" value="directory"><input type="hidden" name="group" value="${group}"><input type="hidden" name="layout" value="${adminLayout}">
@@ -2432,6 +2514,7 @@
     });
     bindAdminReviews();
     bindMemberReviews();
+    loadVerificationPanels();
     for (const action of ['show','hide']) bind(`[data-demo-visibility="${action}"]`,'click',async ()=>{
       if (action==='hide' && !confirm('Hide the managed listings and directory profiles from the website? You can restore them using Install Demo Data.')) return;
       await unwrap(api.rpc('set_marketplace_demo_enabled',{p_enabled:action==='show'}));
@@ -2535,8 +2618,14 @@
           p_group:group,p_name:fields.label.value,p_town:fields.town.value,p_state:fields.state.value,p_content:content,
           p_featured:fields.featured?.checked ?? false,p_publish:event.submitter?.value==='publish'
         }));
+        const verification = collectVerification(form);
+        let verificationNote = '';
+        if (Object.keys(verification).length) {
+          try { await unwrap(api.rpc('submit_provider_verification',{p_group:group,p_id:id,p_details:verification})); }
+          catch (error) { verificationNote = ' Your verification details could not be saved: '+(error.message||'please add them from the profile page.'); }
+        }
         try { localStorage.removeItem('cj-directory-draft-'+user.id+'-'+group); } catch { /* storage unavailable */ }
-        try { sessionStorage.setItem('cj-flash',page==='account' ? 'Profile sent for review. Our team usually reviews new profiles within 1 business day and it goes live once approved.' : event.submitter?.value==='publish' ? 'Profile published.' : 'Profile saved as hidden. Publish it when you are ready.'); } catch { /* storage unavailable */ }
+        try { sessionStorage.setItem('cj-flash',page==='account' ? 'Profile sent for review. Our team usually reviews new profiles within 1 business day and it goes live once approved.'+verificationNote : event.submitter?.value==='publish' ? 'Profile published.' : 'Profile saved as hidden. Publish it when you are ready.'); } catch { /* storage unavailable */ }
         location.assign(recordEditHref(page==='account'?'/account/':'/admin/','directory',id,group));
       });
     }

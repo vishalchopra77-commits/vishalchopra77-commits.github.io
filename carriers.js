@@ -22,7 +22,14 @@ const profileLink = record => brokers.some(broker=>broker.id===record.id)
   : carrierDirectory + 'profile/?carrier=' + encodeURIComponent(record.id);
 const logo = carrier => `<span class="carrier-logo ${carrier.color}" aria-hidden="true"><i></i>${carrier.mark}</span>`;
 const pills = items => items.map(item => `<span>${item}</span>`).join('');
-const featuredBadge = record => record.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '';
+const verifiedBadge = record => record.verified ? '<span class="verified-provider-badge" title="Business details checked by our team"><span aria-hidden="true">✓</span>Verified</span>' : '';
+const credentialRows = record => {
+  const esc = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const site = /^https?:\/\/[^\s"'<>]+$/i.test(record.website || '') ? `<a href="${esc(record.website)}" rel="nofollow noopener" target="_blank">${esc(record.website.replace(/^https?:\/\//i, ''))}</a>` : '';
+  return [['Years trading', record.yearsTrading], ['Licences and accreditations', record.certifications], ['Opening hours', record.hours], ['Languages', record.languages], ['Ports and depots', record.ports]]
+    .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('') + (site ? `<div><dt>Website</dt><dd>${site}</dd></div>` : '');
+};
+const featuredBadge = record => (record.featured ? '<span class="featured-provider-badge"><span aria-hidden="true">★</span>Featured</span>' : '') + verifiedBadge(record);
 const carrierCard = carrier => `
 <article class="carrier-card${carrier.featured ? ' is-featured' : ''}">
   <div class="carrier-card-top">
@@ -177,11 +184,11 @@ if (profile) {
             <div><dt>Office</dt><dd>${carrier.town}, ${carrier.state}</dd></div>
             <div><dt>Provider type</dt><dd>${carrier.companyType}</dd></div>
             <div><dt>Example trade lane</dt><dd>${carrier.route}</dd></div>
-            <div><dt>Services</dt><dd>${carrier.services.join(', ')}</dd></div><div><dt>Commodity specialisations</dt><dd>${carrier.commodities.join(', ')}</dd></div>` : `
+            <div><dt>Services</dt><dd>${carrier.services.join(', ')}</dd></div><div><dt>Commodity specialisations</dt><dd>${carrier.commodities.join(', ')}</dd></div>${credentialRows(carrier)}` : `
             <div><dt>Service area</dt><dd>${carrier.coverage}</dd></div>
             <div><dt>Container sizes</dt><dd>${carrier.sizes.join(', ')}</dd></div>
             <div><dt>Transport services</dt><dd>${carrier.services.join(', ')}</dd></div>
-            <div><dt>Equipment</dt><dd>${carrier.equipment.join(', ')}</dd></div><div><dt>Fleet</dt><dd>${carrier.fleet} vehicles</dd></div><div><dt>Example route</dt><dd>${carrier.route}</dd></div><div><dt>Shipment types</dt><dd>${carrier.shipments.join(', ')}</dd></div><div><dt>Freight types</dt><dd>${carrier.freight.join(', ')}</dd></div>
+            <div><dt>Equipment</dt><dd>${carrier.equipment.join(', ')}</dd></div><div><dt>Fleet</dt><dd>${carrier.fleet} vehicles</dd></div><div><dt>Example route</dt><dd>${carrier.route}</dd></div><div><dt>Shipment types</dt><dd>${carrier.shipments.join(', ')}</dd></div><div><dt>Freight types</dt><dd>${carrier.freight.join(', ')}</dd></div>${credentialRows(carrier)}
           ` }</dl></section>
         <section aria-labelledby="gallery-heading"${photos.length?'':' hidden'}><h2 id="gallery-heading">${brokerProfile ? 'Brokerage gallery' : 'Fleet and job gallery'}</h2><p>${brokerProfile ? 'Port, documentation and depot photos.' : 'Fleet and transport photos.'}</p>
           <div class="profile-gallery"><div class="profile-gallery-stage"><div id="carrier-gallery-image" class="gallery-main ${photoTheme} " role="img" aria-label=""></div>
