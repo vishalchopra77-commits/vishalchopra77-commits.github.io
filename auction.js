@@ -106,9 +106,9 @@ if (!auctionItem) {
     try {
       if (watching) localStorage.setItem(watchKey, 'yes');
       else localStorage.removeItem(watchKey);
-      watchStatus.textContent = watching ? 'Added to your watch list on this device.' : 'Removed from your watch list on this device.';
+      watchStatus.textContent = watching ? 'Saved in this browser only. It is not linked to an account, and this sample lot cannot send alerts.' : 'Removed from this browser.';
     } catch {
-      watchStatus.textContent = watching ? 'You’re watching this lot for this visit.' : 'You’re no longer watching this lot.';
+      watchStatus.textContent = watching ? 'Watching for this visit only. It is not saved anywhere.' : 'No longer watching.';
     }
     watchStatus.hidden = false;
     renderWatch();
