@@ -85,7 +85,7 @@ function publishedCard(item) {
     ${auction?`<div class="auction-card-schedule"><p class="auction-card-start"><strong>Starts</strong> <time datetime="${item.startsAt}">${auctionTime(item,item.startsAt,true)}</time></p>${auctionClock(item)}</div>`:''}
     <div class="card-body"><h3>${escapeCard(item.title)}</h3><p class="card-meta">${escapeCard(item.city)}, ${escapeCard(item.state)} · ${escapeCard(item.condition)}</p>${incomingLabel(item) ? `<p class="stock-badge">${escapeCard(incomingLabel(item))}</p>` : ''}${item.watchers || item.views ? `<p class="card-social">${item.watchers ? `<span>♥ ${item.watchers} watching</span>` : ''}${item.views ? `<span>${item.views} view${item.views===1?'':'s'}</span>` : ''}</p>` : ''}
     <p class="pricing">${priceText(item)} <small>${label}</small></p>
-    <div class="auction-card-actions"><button type="button" class="outline card-save" data-card-save="${escapeCard(item.id)}" aria-pressed="${savedIds.has(item.id)}">${savedIds.has(item.id)?'♥ Saved':'♡ Save'}</button><a class="btn listing-action" href="/market/listing/?id=${encodeURIComponent(item.id)}">${auction?'View Auction':'View Details'}</a><button type="button" class="outline" data-reminder-lot="${escapeCard(item.id)}">Remind Me</button></div></div>
+    <div class="auction-card-actions"><button type="button" class="outline card-save" data-card-save="${escapeCard(item.id)}" aria-pressed="${savedIds.has(item.id)}">${savedIds.has(item.id)?'♥ Saved':'♡ Save'}</button><a class="btn listing-action" href="/market/listing/?id=${encodeURIComponent(item.id)}">${auction?'View Auction':'View Details'}</a><button type="button" class="outline" data-reminder-lot="${escapeCard(item.id)}">Add to Calendar</button></div></div>
   </article>`;
 }
 
@@ -165,8 +165,8 @@ const card = item => {
     ${item.mode === 'Auction' ? `<p class="auction-card-lot">Lot ${auctionLotNumber(item.id)}</p>` : ''}
     <p class="pricing">${priceText(item)} <small>${label}</small></p>
     ${item.mode === 'Auction'
-      ? `<div class="auction-card-actions"><a class="btn listing-action" href="/sea-containers/auction/?lot=${item.id}">View Auction</a><button type="button" class="outline" data-reminder-lot="${item.id}" ${Date.parse(item.closesAt) > Date.now() ? '' : 'disabled'}>Remind Me</button></div>`
-      : `<div class="auction-card-actions"><a class="btn listing-action" href="/sea-containers/sample/?item=${item.id}">View Details</a><button type="button" class="outline" data-reminder-lot="${item.id}">Remind Me</button></div>`}</div>
+      ? `<div class="auction-card-actions"><a class="btn listing-action" href="/sea-containers/auction/?lot=${item.id}">View Auction</a><button type="button" class="outline" data-reminder-lot="${item.id}" ${Date.parse(item.closesAt) > Date.now() ? '' : 'disabled'}>Add to Calendar</button></div>`
+      : `<div class="auction-card-actions"><a class="btn listing-action" href="/sea-containers/sample/?item=${item.id}">View Details</a><button type="button" class="outline" data-reminder-lot="${item.id}">Add to Calendar</button></div>`}</div>
   </article>`;
 };
 
