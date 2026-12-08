@@ -604,6 +604,7 @@
     const info = {
       contact_us:'Accept Contact Us messages from the website and queue email for the info mailbox.',
       listing_notifications:'Queue email notifications for listing enquiries, replies and directory quotes.',
+      auction_bidding:'Let signed-in members with a confirmed email place bids on live auctions. No payment is taken; winner and seller continue in Enquiries.',
       directory_quotes:'Accept directory quote requests and route them to providers or admin triage.',
       require_verified_email:'Block enquiries and quotes from accounts whose email is not confirmed. Turn on only after Confirm email is enabled in Supabase Authentication.'
     };
@@ -2540,6 +2541,31 @@
       chips('Features',specs.features) + chips('Delivery, pickup and access',specs.handling) + chips(row.mode==='Hire'?'Hire terms':row.mode==='Auction'?'Auction terms':'Sale terms',specs.terms);
   }
 
+  // Live auction bidding panel. The database enforces every rule; this only explains the state and sends the bid.
+  function auctionPanel(row, st, history) {
+    const currency = row.currency || 'AUD';
+    const amount = value => new Intl.NumberFormat('en-AU',{style:'currency',currency,maximumFractionDigits:2}).format(Number(value));
+    const mine = row.owner_id === user?.id;
+    const reserve = !st.reserve_set ? 'No reserve' : st.reserve_met ? 'Reserve met' : 'Reserve not met';
+    let status = '';
+    if (st.state === 'closed') status = st.you_leading && st.reserve_met ? '<p class="market-confirm-card"><strong>You won this auction.</strong> Message the seller below to arrange payment and pickup. Container Junction does not take payment.</p>' : '<p class="market-note"><strong>This auction has closed.</strong></p>';
+    else if (st.you_leading) status = '<p class="market-confirm-card"><strong>You are the highest bidder.</strong></p>';
+    else if (st.you_bid) status = '<p class="market-note market-error"><strong>You have been outbid.</strong> Place a higher bid to get back in.</p>';
+    let action = '';
+    if (st.state === 'open' && !mine) {
+      action = !user ? signIn() : `<form id="bid-form" class="market-fields">
+        <label>Your bid (${esc(currency)})<input name="amount" type="number" inputmode="decimal" min="${esc(st.min_next)}" step="0.01" required placeholder="${esc(st.min_next)}"></label>
+        <p class="market-note">Minimum next bid: ${esc(amount(st.min_next))} (increments of ${esc(amount(st.increment))}).</p>
+        <label class="reminder-consent"><input type="checkbox" name="commit" required> I understand a winning bid is a commitment to buy. Container Junction does not take payment; I arrange payment and pickup with the seller.</label>
+        <button class="btn">Place bid</button></form>`;
+    } else if (st.state === 'upcoming') action = '<p class="market-note">Bidding opens at the start time above.</p>';
+    else if (mine && st.state === 'open') action = '<p class="market-note">You cannot bid on your own listing.</p>';
+    const rows = history.length ? `<table class="market-table"><thead><tr><th>Bidder</th><th>Bid</th><th>When</th></tr></thead><tbody>${history.map(b=>`<tr><td>${esc(b.bidder)}</td><td>${esc(amount(b.amount))}</td><td>${esc(new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short'}).format(new Date(b.created_at)))}</td></tr>`).join('')}</tbody></table>` : '<p class="market-note">No bids yet.</p>';
+    return `<div class="auction-live" id="auction-live"><h3>${st.bid_count ? 'Current bid' : 'Opening bid'}: ${esc(amount(st.current))}</h3>
+      <p><span class="tag auction">${esc(reserve)}</span> · ${st.bid_count} bid${st.bid_count === 1 ? '' : 's'}</p>${status}${action}
+      <h4>Bid history</h4>${rows}</div>`;
+  }
+
   async function listingPage() {
     if (!listingId) return section('Listing unavailable','<a href="/market/">Browse Marketplace</a>');
     const row = await unwrap(api.from('market_listings').select('*').eq('id',listingId).maybeSingle());
@@ -2554,6 +2580,12 @@
       pub = stats.data?.[0] || null;
       saved = favourite?.data === true;
     }
+    let bidState = null, bidHistory = [];
+    if (live && row.mode === 'Auction') {
+      const [stateResult, historyResult] = await Promise.all([api.rpc('auction_state',{p_id:row.id}), api.rpc('auction_bid_history',{p_id:row.id})]);
+      bidState = stateResult.data || null;
+      bidHistory = historyResult.data || [];
+    }
     const social = pub ? `<p class="listing-social"><span>${pub.views} view${pub.views===1?'':'s'}</span> · <span data-watchers>${pub.watchers} watching</span></p>` : '';
     const saveButton = live && row.owner_id !== user?.id ? `<button type="button" class="outline favourite-btn" data-favourite="${esc(row.id)}" aria-pressed="${saved}">${saved ? '♥ Saved' : '♡ Save'}</button>` : '';
     let ownerPanel = '';
@@ -2564,11 +2596,11 @@
       section(esc(row.title),`<p>${esc(row.mode)} · ${esc(row.condition)} · ${esc(row.city)}, ${esc(row.state)}${row.demo ? ' · Demo' : ''}</p>${social}${saveButton}
       ${publicListingGallery(row)}
       <p><strong>${shownPrice(row.price,row)}</strong> ${row.mode === 'Hire' ? 'per week · ' + esc(row.hire_term) : row.mode === 'Auction' ? 'opening bid' : ''}${listedAt(row.price,row) ? `<br><small>${esc(listedAt(row.price,row))}. Converted prices are approximate; you pay in ${esc(row.currency || 'AUD')}.</small>` : ''}</p>
-      ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state,row.country,row.time_zone))} · Closes ${esc(zonedDate(row.closes_at,row.state,row.country,row.time_zone))}. These are the seller’s planned dates.</p><p class="market-note"><strong>How this auction works.</strong> Bidding is not open on Container Junction yet. Register your interest below. The seller replies in your account and decides who they sell to.</p>` : ''}
+      ${row.mode === 'Auction' ? `<p>Opens ${esc(zonedDate(row.starts_at,row.state,row.country,row.time_zone))} · Closes ${esc(zonedDate(row.closes_at,row.state,row.country,row.time_zone))}. These are the seller’s planned dates.</p>${bidState?.enabled ? auctionPanel(row,bidState,bidHistory) : '<p class="market-note"><strong>How this auction works.</strong> Bidding is not open on Container Junction yet. Register your interest below. The seller replies in your account and decides who they sell to.</p>'}` : ''}
       ${publicSpecs(row)}<p class="market-note">${esc(row.description)}</p>
       <h3>Inspection and Pickup</h3><p class="market-note">${esc(row.pickup)}</p>`) +
       (seller ? section('Seller Details',`<p><strong>${esc(seller.display_name)}</strong> · ${esc(seller.seller_type)}</p>${seller.mobile ? `<a href="tel:${esc(seller.mobile)}">Call ${esc(seller.mobile)}</a>` : ''}`) : '') +
-      (enquire ? section(row.mode === 'Auction' ? 'Register your interest' : 'Contact Seller',user ? '<form id="market-enquiry"><label>Your message<textarea name="body" minlength="5" maxlength="3000" required rows="4"></textarea></label><button class="btn">Send Enquiry</button></form>' : signIn()) : '');
+      (enquire ? section(row.mode === 'Auction' ? (bidState?.enabled ? 'Ask the seller a question' : 'Register your interest') : 'Contact Seller',user ? '<form id="market-enquiry"><label>Your message<textarea name="body" minlength="5" maxlength="3000" required rows="4"></textarea></label><button class="btn">Send Enquiry</button></form>' : signIn()) : '');
   }
 
   // Printable listing performance report for owners, agents and admins ("Save as PDF" uses the browser's print dialog).
@@ -2583,7 +2615,9 @@
     const finished = report.ended_at ? when(report.ended_at) : item.status === 'published' ? 'Still live' : item.status === 'archived' ? 'Date not recorded' : '—';
     const bars = days.length ? `<div class="report-chart" role="img" aria-label="Views per day">${days.map(day=>`<span class="report-bar" style="height:${Math.max(4,Math.round(day.views/peak*100))}%" title="${esc(dayText(day.day))}: ${day.views} views"></span>`).join('')}</div>
       <p class="report-axis"><span>${esc(dayText(days[0].day))}</span><span>${esc(dayText(days[days.length-1].day))}</span></p>` : '<p class="market-note">No daily views recorded yet.</p>';
-    const bidsTile = item.mode === 'Auction' ? `<div><dt>Bids</dt><dd>${report.bids ?? 'n/a'}</dd><small>${report.bids === null ? 'Online bidding is not enabled yet' : ''}</small></div>` : '';
+    let bidCount = report.bids;
+    if (item.mode === 'Auction' && bidCount == null) { const st = (await api.rpc('auction_state',{p_id:item.id})).data; if (st?.enabled) bidCount = st.bid_count; }
+    const bidsTile = item.mode === 'Auction' ? `<div><dt>Bids</dt><dd>${bidCount ?? 'n/a'}</dd><small>${bidCount == null ? 'Online bidding is not enabled yet' : ''}</small></div>` : '';
     const incoming = stockInfo({stock:item.stock,arrival:item.arrival});
     return `<article class="listing-report">
       <div class="market-actions no-print"><button type="button" class="btn" data-print-report>Download PDF</button><button type="button" class="outline" data-copy-report-link>Copy link</button><a class="outline" href="${page === 'report' && isStaff() ? '/admin/?view=listings' : '/account/?view=listings'}">Back to listings</a></div>
@@ -2789,6 +2823,12 @@
       setStatus('Seller profile saved.');
       await crmSync;
       syncContact();
+    });
+    bind('#bid-form','submit',async form=>{
+      const bid = Number(form.elements.amount.value);
+      await unwrap(api.rpc('place_bid',{p_listing:listingId,p_amount:bid}));
+      setStatus('Your bid was placed. You are the highest bidder.');
+      setTimeout(() => location.reload(), 900);
     });
     bind('#market-enquiry','submit',async form=>{
       await unwrap(api.rpc('send_market_enquiry',{p_listing:listingId,p_channel:'Seller',p_body:form.elements.body.value}));
