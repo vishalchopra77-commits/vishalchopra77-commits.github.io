@@ -187,3 +187,28 @@ fieldset.report-status label.check { display: inline-flex; gap: 6px; align-items
 .market-table th, .market-table td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid #e3e8ee; }
 .market-error { color:#9b2c2c; }
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+
+.market-google {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-block: 4px 0;
+}
+.market-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: 16px;
+  color: #5b6b76;
+  font-size: .875rem;
+}
+.market-auth-divider::before,
+.market-auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.market-captcha { min-height: 65px; margin-block: 12px; }

@@ -404,3 +404,6 @@ label > input[type="checkbox"] { width:18px; height:18px; min-height:0; flex:non
 .icon-action.danger { color: #a52f27; }
 .icon-action.danger:hover, .icon-action.danger:focus-visible { background: #fbeceb; border-color: #a52f27; }
 .admin-action-box .outline svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: .25rem; }
+
+.crm-tags { display:flex; flex-wrap:wrap; gap:4px; max-width:34ch; }
+.crm-tags code { background:#eef3f6; border-radius:4px; padding:1px 6px; font-size:.78rem; overflow-wrap:anywhere; }

@@ -204,6 +204,45 @@
     return data;
   }
 
+  // Human check on email sign-up, sign-in, reset and resend (Cloudflare Turnstile, verified by Supabase CAPTCHA protection).
+  // Off until authCaptchaEnabled and turnstileSiteKey are set in market-config.js. Turn it on only together with the Supabase setting.
+  const captchaOn = config.authCaptchaEnabled === true && Boolean(config.turnstileSiteKey);
+  let captchaToken = '', captchaWidget = null, turnstileReady = null;
+  function loadTurnstile() {
+    if (window.turnstile) return Promise.resolve();
+    turnstileReady ||= new Promise((resolve,reject)=>{
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.onload = resolve;
+      script.onerror = () => { turnstileReady = null; reject(new Error('The human check could not load.')); };
+      document.head.append(script);
+    });
+    return turnstileReady;
+  }
+  async function mountCaptcha() {
+    if (captchaWidget !== null && window.turnstile) { try { window.turnstile.remove(captchaWidget); } catch { /* already gone */ } }
+    captchaWidget = null; captchaToken = '';
+    const holder = root.querySelector('[data-captcha]');
+    if (!captchaOn || !holder) return;
+    try {
+      await loadTurnstile();
+      captchaWidget = window.turnstile.render(holder,{
+        sitekey:config.turnstileSiteKey,
+        callback:token=>{ captchaToken = token; },
+        'expired-callback':()=>{ captchaToken = ''; },
+        'error-callback':()=>{ captchaToken = ''; }
+      });
+    } catch (error) { setStatus('The human check could not load. Check your connection and refresh the page.',true); }
+  }
+  function captchaOptions() {
+    if (!captchaOn) return {};
+    if (!captchaToken) throw new Error('Please complete the human check first.');
+    return {captchaToken};
+  }
+  const resetCaptcha = () => { captchaToken = ''; if (captchaWidget !== null && window.turnstile) { try { window.turnstile.reset(captchaWidget); } catch { /* widget removed */ } } };
+  const captchaHolder = captchaOn ? '<div class="market-captcha" data-captcha></div>' : '';
+
   // Admin "log in as this user". The admin's own session is kept in this tab (sessionStorage) so one click returns to admin.
   async function startImpersonation(target,name) {
     const session = (await api.auth.getSession()).data.session;
@@ -285,9 +324,13 @@
   };
   function bindResend(email) {
     const resend = root.querySelector('[data-resend]');
+    mountCaptcha();
     resend?.addEventListener('click',async ()=>{
+      let human;
+      try { human = captchaOptions(); } catch (error) { setStatus(error.message,true); return; }
       resend.disabled = true;
-      const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl}});
+      const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl,...human}});
+      resetCaptcha();
       setStatus(error ? friendlyAuthError(error.message) : 'We sent the email again.',Boolean(error));
       setTimeout(()=>{ resend.disabled = false; },30000);
     });
@@ -297,6 +340,7 @@
       <p class="market-confirm-lead">We sent a confirmation link to <strong>${esc(email)}</strong>.</p>
       <ol class="market-confirm-steps"><li>Open the email from Container Junction.</li><li>Select the confirmation link in it.</li><li>You return here signed in, and we set up your member area for you.</li></ol>
       <p class="market-auth-hint">Not there after a few minutes? Check your spam or junk folder. Already have an account? <a href="${esc(accountUrl('signin'))}">Sign in</a> or <a href="${esc(accountUrl('forgot'))}">reset your password</a>.</p>
+      ${captchaHolder}
       <div class="market-actions"><button type="button" class="outline" data-resend>Resend the email</button><a class="outline" href="${esc(accountUrl('signup'))}">Use a different email</a></div>`)}</div>`;
   }
   // First visit after confirmation: create the profile and send the person to the right starting point.
@@ -321,8 +365,26 @@
   function expiredLinkCard() {
     return `<div class="market-auth-card">${section('That link has expired or was already used',`
       <p>Confirmation links work once and expire after an hour. If you already confirmed, just sign in. Otherwise we can send a new link.</p>
-      <form id="market-resend-link"><label>Email address<input type="email" name="email" autocomplete="email" required></label><button class="btn">Send a new link</button></form>
+      <form id="market-resend-link"><label>Email address<input type="email" name="email" autocomplete="email" required></label>${captchaHolder}<button class="btn">Send a new link</button></form>
       <div class="market-actions"><a class="outline" href="${esc(accountUrl('signin'))}">Sign in</a><a class="outline" href="${esc(accountUrl('signup'))}">Start again</a></div>`)}</div>`;
+  }
+
+  // Coming back from Google: apply the account type chosen on the Sign Up tab, then return to the task the person started.
+  async function finishGoogleReturn() {
+    let type = '', back = '';
+    try {
+      type = localStorage.getItem('cj-google-type') || ''; back = localStorage.getItem('cj-oauth-return') || '';
+      localStorage.removeItem('cj-google-type'); localStorage.removeItem('cj-oauth-return');
+    } catch { /* storage unavailable */ }
+    if (!type && !back) return false;
+    if (accountTypes[type] && !profile && !accountTypes[user.user_metadata?.account_type]) {
+      const {data} = await api.auth.updateUser({data:{account_type:type}});
+      user = data?.user || user;
+    }
+    const onboarding = !profile && accountTypes[user.user_metadata?.account_type];
+    if (onboarding || !/^\/(?!\/)/.test(back) || back.startsWith('/account/')) return false;
+    location.replace(back);
+    return true;
   }
 
   function signIn() {
@@ -340,10 +402,14 @@
       <a href="${esc(accountUrl('signup'))}"${signup ? ' aria-current="page"' : ''}>Sign Up</a>
     </nav>`;
     const kept = page === 'request' && readDraft() ? '<p class="market-note" role="status">Your request details are saved. Sign in or create a free account and we bring you straight back to it.</p>' : '';
-    return `<div class="market-auth-card">${section(title,`${tabs}${kept}
+    const googleOn = config.googleSignInEnabled === true && page !== 'admin' && !forgotPassword;
+    const google = googleOn ? `<button type="button" class="outline market-google" data-google><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>${signup ? 'Sign up with Google' : 'Sign in with Google'}</span></button>
+      <p class="market-auth-divider"><span>or use your email</span></p>` : '';
+    return `<div class="market-auth-card">${section(title,`${tabs}${kept}${google}
       <form id="market-login">${names}
         <label>Email address<input type="email" name="email" autocomplete="email" required></label>
         ${password}${signup ? '<p class="market-auth-hint">Use at least 8 characters.</p>' : ''}
+        ${captchaHolder}
         <button class="btn">${buttonLabel}</button>
       </form>
       ${!signup && !forgotPassword ? `<p><a href="${esc(accountUrl('forgot'))}">Forgot password?</a></p>` : forgotPassword ? `<p><a href="${esc(accountUrl('signin'))}">Back to sign in</a></p>` : ''}
@@ -555,6 +621,40 @@
     return nav + section('Inbox',table + paging) + '<div id="inbox-detail" role="region" aria-live="polite" aria-label="Selected message"></div>' + deliveryPanel;
   }
 
+  async function adminCrmPanel() {
+    const statuses = [['','All'],['pending','Waiting'],['retry','Retrying'],['synced','Synced'],['dead','Failed'],['skipped','Skipped']];
+    const statusFilter = statuses.some(([value])=>value && value===query.get('status')) ? query.get('status') : null;
+    const pageNumber = Math.min(10000,Math.max(0,Math.trunc(Number(query.get('p')) || 0)));
+    const [summary,list] = await Promise.all([api.rpc('admin_crm_sync_summary'),api.rpc('admin_crm_sync_list',{p_status:statusFilter,p_page:pageNumber})]);
+    if (summary.error || list.error) return section('CRM Sync','<p class="admin-notice">CRM sync needs migration 049 (GoHighLevel sync) to be applied to this database.</p>');
+    const counts = summary.data.counts || {};
+    const flags = summary.data.flags || {};
+    const rows = list.data.slice(0,25);
+    const labels = {pending:'Waiting',syncing:'Syncing',retry:'Retrying',synced:'Synced',dead:'Failed',skipped:'Skipped'};
+    const nav = `<nav class="admin-period" aria-label="Filter CRM sync by status">${statuses.map(([value,label])=>`<a href="${adminHref('crm',value?'&status='+value:'')}"${(value||null)===statusFilter?' aria-current="page"':''}>${label}</a>`).join('')}</nav>`;
+    const table = adminTable(['Person','Type','Status','Tags in GHL','Last synced','Detail','Action'],rows.map(row=>[
+      `<strong>${esc(row.label || row.email || 'Unknown')}</strong><br><small>${esc(row.email || '')}</small>`,
+      row.kind==='contact' ? 'Contact Us sender' : 'Member',
+      `<span class="admin-pill">${esc(labels[row.status] || row.status)}</span>`,
+      (row.tags||[]).length ? `<span class="crm-tags">${row.tags.map(tag=>`<code>${esc(tag)}</code>`).join(' ')}</span>` : '—',
+      row.synced_at ? esc(date(row.synced_at)) : 'Not yet',
+      esc(row.last_error || (row.attempts>1 ? 'Attempt '+row.attempts : '')) || '—',
+      ['dead','retry'].includes(row.status) ? `<button type="button" class="outline" data-crm-retry="${esc(row.key)}">Retry</button>` : '—'
+    ]),'No people match this filter.');
+    const paging = `<p class="admin-result-count">${pageNumber>0?`<a href="${adminHref('crm','&p='+(pageNumber-1)+(statusFilter?'&status='+statusFilter:''))}">Newer</a> · `:''}Page ${pageNumber+1}${list.data.length>25?` · <a href="${adminHref('crm','&p='+(pageNumber+1)+(statusFilter?'&status='+statusFilter:''))}">Older</a>`:''}</p>`;
+    const state = flags.ghl_sync ? 'on' : 'off';
+    return section('GoHighLevel sync',`<p>The CRM sync is <strong>${state}</strong>${flags.ghl_sync ? '' : '. Nothing is queued or sent while it is off. Turn it on in Settings after the owner steps are done.'}${flags.ghl_sync_contact_us ? ' Contact Us senders are included.' : ''}</p>` +
+      metricCards([
+        ['Synced',counts.synced||0,adminHref('crm','&status=synced'),'Saved in GHL with tags'],
+        ['Waiting or retrying',(counts.pending||0)+(counts.retry||0)+(counts.syncing||0),adminHref('crm','&status=pending'),'Queued'],
+        ['Failed',counts.dead||0,adminHref('crm','&status=dead'),'Need a retry'],
+        ['Skipped',counts.skipped||0,adminHref('crm','&status=skipped'),'Staff, sample or unconfirmed']
+      ]) + `<div class="market-actions"><button type="button" class="outline" data-crm-retry-all${counts.dead?'':' disabled'}>Retry all failed</button>
+        <button type="button" class="outline" data-crm-backfill${flags.ghl_sync?'':' disabled'}>Queue existing members</button></div>
+        <p class="market-note">Queue existing members sends every confirmed member to GHL once. Staff and sample accounts are skipped. Message text, listing text and bid amounts are never sent.</p>`) +
+      nav + section('People',table + paging);
+  }
+
   async function showInboxItem(source,id) {
     const holder = root.querySelector('#inbox-detail');
     if (source === 'contact') {
@@ -603,6 +703,8 @@
     if (error) return section('Enquiry routing switches','<p class="admin-notice">Enquiry routing migration 012 has not been applied to this database.</p>');
     const info = {
       contact_us:'Accept Contact Us messages from the website and queue email for the info mailbox.',
+      ghl_sync:'Save members to GoHighLevel as contacts with tags. The CRM Sync view shows status. Also needs the ghl-sync worker and GHL secrets.',
+      ghl_sync_contact_us:'Also save anonymous Contact Us senders (name and email only, no message) to GoHighLevel.',
       listing_notifications:'Queue email notifications for listing enquiries, replies and directory quotes.',
       auction_bidding:'Let signed-in members with a confirmed email place bids on live auctions. No payment is taken; winner and seller continue in Enquiries.',
       directory_quotes:'Accept directory quote requests and route them to providers or admin triage.',
@@ -1280,7 +1382,7 @@
 
   const adminSections = {
     overview: 'Overview', listings: 'Listings', enquiries: 'Enquiries', directory: 'Directory', reviews: 'Reviews',
-    members: 'Users', reports: 'Reports', team: 'Team Access', audit: 'Audit Log', settings: 'Settings'
+    members: 'Users', crm: 'CRM Sync', reports: 'Reports', team: 'Team Access', audit: 'Audit Log', settings: 'Settings'
   };
   const directoryNames = {carriers:'Transport provider',inspectors:'Container inspector',brokers:'Customs broker'};
   const directoryChannels = [
@@ -2010,6 +2112,7 @@
     reviews:'M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z',
     members:'M15 19v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-4 M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
     reports:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
+    crm:'M4 7h16 M4 12h16 M4 17h10 M18 15l2 2 3-4',
     performance:'M4 19h16 M7 16v-4m5 4V7m5 9V4',
     team:'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z M9 12l2 2 4-4',
     audit:'M6 3h12v18H6z M9 8h6m-6 4h6m-6 4h4',
@@ -2236,6 +2339,8 @@
         (rows.length>=200 ? '<p class="admin-notice">Showing the latest 200 listings. Use the filters to narrow the list.</p>' : '');
     } else if (view === 'enquiries') {
       content = superadmin ? await adminInboxPanel() : await enquiriesPanel();
+    } else if (view === 'crm') {
+      content = await adminCrmPanel();
     } else if (view === 'reviews') {
       content = await adminReviewsPanel();
     } else if (view === 'directory' || view === 'reports') {
@@ -2695,11 +2800,13 @@
     profile = user ? await unwrap(api.from('profiles').select('*').eq('id',user.id).maybeSingle()) : null;
     const impersonating = impersonationState();
     if (impersonating) showImpersonationBanner(impersonating);
+    if (user && !resetRequested && await finishGoogleReturn()) return;
     if (page === 'account' && !resetRequested && await onboardNewMember()) return;
     const choices = {account:accountPage,submit:submitPage,admin:adminPage,market:marketPage,listing:listingPage,request:requestPage,report:reportPage};
     root.innerHTML = user && resetRequested ? updatePasswordForm() : !user && page === 'account' && linkProblem() ? expiredLinkCard() : !user && ['account','submit','admin','request','report'].includes(page) && !(page === 'request' && !['signin','signup','forgot'].includes(mode)) ? signIn() : await choices[page]();
     if (window.matchMedia('(max-width: 900px)').matches) root.querySelector('.workspace-menu')?.removeAttribute('open');
     root.removeAttribute('aria-busy');
+    mountCaptcha();
     try { const flash = sessionStorage.getItem('cj-flash'); if (flash) { sessionStorage.removeItem('cj-flash'); setStatus(flash); } } catch { /* storage unavailable */ }
     for (const node of root.querySelectorAll('[data-path]')) renderPhoto(node,node.dataset.path);
     for (const form of root.querySelectorAll('form')) if (form.elements.country?.tagName === 'SELECT') bindLocale(form);
@@ -2742,10 +2849,10 @@
     }
     if (page === 'account' && user && readDraft()) root.insertAdjacentHTML('afterbegin',`<p class="market-note" role="status">You have an unsent request. <a href="${esc(readDraft().url)}">Finish it</a>.</p>`);
     if (user) syncContact();
-    bind('#market-login','submit',async form=>{
+    const submitLogin = async (form,human) => {
       const email = form.elements.email.value.trim();
       if (forgotPassword) {
-        await unwrap(api.auth.resetPasswordForEmail(email,{redirectTo:recoveryUrl}));
+        await unwrap(api.auth.resetPasswordForEmail(email,{redirectTo:recoveryUrl,...human}));
         setStatus('If your account exists, check your email for the password reset link.');
         return;
       }
@@ -2758,7 +2865,8 @@
         if (!accountTypes[account_type]) throw new Error('Choose what you want to do on Container Junction.');
         const result = await unwrap(api.auth.signUp({email,password,options:{
           emailRedirectTo:verificationUrl,
-          data:{first_name,last_name,name:first_name + ' ' + last_name,account_type}
+          data:{first_name,last_name,name:first_name + ' ' + last_name,account_type},
+          ...human
         }}));
         if (!result.session) {
           root.innerHTML = confirmationCard(email);
@@ -2766,7 +2874,7 @@
           return;
         }
       } else {
-        const {error} = await api.auth.signInWithPassword({email,password});
+        const {error} = await api.auth.signInWithPassword({email,password,options:human});
         if (error && /not confirmed/i.test(error.message)) {
           root.innerHTML = confirmationCard(email);
           bindResend(email);
@@ -2776,6 +2884,19 @@
         if (error) throw new Error(friendlyAuthError(error.message));
       }
       await finishSignIn();
+    };
+    bind('#market-login','submit',async form=>{
+      const human = captchaOptions();
+      try { await submitLogin(form,human); } finally { resetCaptcha(); }
+    });
+    bind('[data-google]','click',async ()=>{
+      try {
+        const chosen = root.querySelector('#market-login [name="accountType"]')?.value;
+        if (accountTypes[chosen]) localStorage.setItem('cj-google-type',chosen);
+        localStorage.setItem('cj-oauth-return',taskUrl());
+      } catch { /* storage unavailable */ }
+      const {error} = await api.auth.signInWithOAuth({provider:'google',options:{redirectTo:verificationUrl}});
+      if (error) throw new Error(friendlyAuthError(error.message));
     });
     for (const key of Object.keys(accountTypes)) bind(`[data-choose-type="${key}"]`,'click',async ()=>{
       const {data,error} = await api.auth.updateUser({data:{account_type:key}});
@@ -2799,7 +2920,9 @@
     for (const node of root.querySelectorAll('[data-impersonate]')) node.addEventListener('click',()=>startImpersonation(node.dataset.impersonate,node.dataset.name).catch(error=>setStatus(error.message || 'Could not switch to this user.',true)));
     bind('#market-resend-link','submit',async form=>{
       const email = form.elements.email.value.trim();
-      const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl}});
+      const human = captchaOptions();
+      const {error} = await api.auth.resend({type:'signup',email,options:{emailRedirectTo:verificationUrl,...human}});
+      resetCaptcha();
       if (error) throw new Error(friendlyAuthError(error.message));
       root.innerHTML = confirmationCard(email);
       bindResend(email);
@@ -3033,6 +3156,24 @@
         setStatus('Notification queued to retry.');
       });
     }
+    for (const node of root.querySelectorAll('[data-crm-retry]')) {
+      bind(`[data-crm-retry="${node.dataset.crmRetry}"]`,'click',async button=>{
+        await unwrap(api.rpc('admin_crm_retry',{p_key:button.dataset.crmRetry}));
+        await start();
+        setStatus('Queued to retry.');
+      });
+    }
+    bind('[data-crm-retry-all]','click',async ()=>{
+      const count = await unwrap(api.rpc('admin_crm_retry_failed'));
+      await start();
+      setStatus(count + ' failed sync' + (count===1?'':'s') + ' queued to retry.');
+    });
+    bind('[data-crm-backfill]','click',async ()=>{
+      if (!confirm('Send every confirmed member to GoHighLevel? Only do this after the owner has approved the first live sync.')) return;
+      const count = await unwrap(api.rpc('admin_crm_backfill'));
+      await start();
+      setStatus(count + ' member' + (count===1?'':'s') + ' queued to sync.');
+    });
     for (const node of root.querySelectorAll('[data-flag]')) {
       bind(`[data-flag="${node.dataset.flag}"]`,'click',async button=>{
         const enable = button.dataset.enabled === 'true';
