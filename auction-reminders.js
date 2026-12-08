@@ -15,7 +15,7 @@ function openAuctionReminder(item) {
       <label>Mobile number<input type="tel" name="mobile" autocomplete="tel" required placeholder="04xx xxx xxx"></label>
       <div id="auction-reminder-times"></div>
       <button type="button" class="outline" id="add-auction-reminder">Add Another Date &amp; Time</button>
-      <label class="reminder-consent"><input type="checkbox" name="consent" required> I’d like SMS reminders for this ${auction ? 'auction' : 'listing'}.</label>
+      <label class="reminder-consent"><input type="checkbox" name="consent" checked required> I’d like SMS reminders for this ${auction ? 'auction' : 'listing'}.</label>
       <p class="reminder-preview-note">Preview only. Your mobile number and reminder times are not sent or saved.</p>
       <button type="submit" class="btn">Preview Reminders</button>
       <div id="auction-reminder-review" class="reminder-review" role="status" hidden></div>
@@ -92,7 +92,12 @@ function openAuctionReminder(item) {
     }
     const note = document.createElement('p');
     note.textContent = 'No SMS reminders have been scheduled.';
-    review.replaceChildren(title, list, note);
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'btn';
+    done.textContent = 'Done';
+    done.addEventListener('click', () => dialog.close());
+    review.replaceChildren(title, list, note, done);
     review.hidden = false;
   });
   dialog.showModal();
